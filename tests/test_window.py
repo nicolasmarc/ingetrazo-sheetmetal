@@ -218,3 +218,21 @@ def test_sections_fold_and_remember(win):
     assert str(QSettings().value("sheetmetal/section/loft")).lower() in (("true", "1") if not was else ("false", "0"))
     assert panel.tx.isVisibleTo(panel) == (not was)
     head.setChecked(was)
+
+
+def test_dxf_button_opens_the_save_box(win, tmp_path, monkeypatch):
+    app, w = win
+    sm = _ext(); panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.selection.clear()
+    panel.create_plate(); _pump(app, 0.1)
+    from PySide6.QtWidgets import QFileDialog
+    seen = {}
+
+    def fake(parent, title, start, flt):
+        seen["start"] = start
+        return str(tmp_path / "from_button"), flt
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(fake))
+    panel.btn_dxf.click(); _pump(app, 0.05)
+    assert seen["start"].endswith(".dxf")
+    assert (tmp_path / "from_button.dxf").read_text(encoding="utf-8").startswith("0\nSECTION")

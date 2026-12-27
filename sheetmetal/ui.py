@@ -967,7 +967,7 @@ def make_panel(app):
             row.addWidget(self.btn_flat); row.addWidget(self.btn_fold)
             self.btn_dxf = QPushButton(icon("unfold"), T("Export the flat pattern (DXF)…"))
             gl.addWidget(self.btn_dxf)
-            self.btn_dxf.clicked.connect(self.export_dxf)
+            self.btn_dxf.clicked.connect(lambda *_a: self.export_dxf())
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -995,11 +995,11 @@ def make_panel(app):
             hl.addWidget(help_)
             lay.addStretch(1)
 
-            self.btn_plate.clicked.connect(self.create_plate)
-            self.btn_loft.clicked.connect(self.create_loft)
-            self.btn_convert.clicked.connect(self.convert_faces)
-            self.btn_loft_upd.clicked.connect(self.update_loft)
-            self.btn_apply.clicked.connect(self.apply_material)
+            self.btn_plate.clicked.connect(lambda *_a: self.create_plate())
+            self.btn_loft.clicked.connect(lambda *_a: self.create_loft())
+            self.btn_convert.clicked.connect(lambda *_a: self.convert_faces())
+            self.btn_loft_upd.clicked.connect(lambda *_a: self.update_loft())
+            self.btn_apply.clicked.connect(lambda *_a: self.apply_material())
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
             self.btn_fold.clicked.connect(lambda: self.set_flat(False))
             self._material_defaults()
@@ -1276,12 +1276,25 @@ def make_panel(app):
             part = part_of(g) if g is not None else None
             if part is None:
                 return None
-            if path is None:
+            if not isinstance(path, str) or not path:
+                import os
+                import re
+                from PySide6.QtCore import QSettings
                 from PySide6.QtWidgets import QFileDialog
+                folder = QSettings().value("sheetmetal/dxf_dir", "") or ""
+                cur = getattr(self.app.window, "_current_path", None) if hasattr(self.app, "window") else None
+                if not folder and cur:
+                    folder = str(os.path.dirname(str(cur)))
+                if not folder:
+                    folder = os.path.expanduser("~")
+                stem = re.sub(r"[^\w .-]+", "_", g.name or "sheet").strip() or "sheet"
                 path, _flt = QFileDialog.getSaveFileName(self, T("Export the flat pattern (DXF)…"),
-                                                         (g.name or "sheet") + ".dxf", "DXF (*.dxf)")
+                                                         os.path.join(folder, stem + ".dxf"), "DXF (*.dxf)")
                 if not path:
                     return None
+                if not path.lower().endswith(".dxf"):
+                    path += ".dxf"
+                QSettings().setValue("sheetmetal/dxf_dir", os.path.dirname(path))
             u = _units()
             try:
                 unit = u.model_unit()

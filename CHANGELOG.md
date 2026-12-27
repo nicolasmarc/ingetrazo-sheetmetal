@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 — not released
+
+FR : le bouton « Exporter le développé (DXF)… » ouvre bien la boîte d'enregistrement (le clic passait un faux chemin et rien n'était écrit) ; dossier du document ou dernier dossier utilisé.
+
+EN: the "Export the flat pattern (DXF)…" button opens the save box again (the click passed a wrong path and nothing was written); the document's folder or the last one used.
+
 ## 0.2.2 — not released
 
 FR : sections du panneau repliables (titre avec flèche), état mémorisé d'une session à l'autre ; Lissage tôle, Règles et Aide repliées au départ.
