@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.11 — not released
+
+FR : intitulés des angles de pli du DXF sans valeurs d'exemple : « Angle signé (moins = vers le bas) », « Angle + HAUT / BAS ».
+
+EN: DXF bend angle choices without example values: "Signed angle (minus = down)", "Angle + UP / DOWN".
+
 ## 0.3.10 — not released
 
 FR : ouïes (et emboutis rectangulaires) en ligne côte à côte, leur longueur en travers de la ligne (avant : bout à bout, toujours en chevauchement avec l'entraxe par défaut) ; message « deux outils se chevauchent ». Plus d'encoches de dégagement sur les murs dont les retours sont coupés d'onglet (les « petites faces » dans les angles). Charnière sur une seule pièce : clic près d'un bord libre (tôle de base ou bord plié), la charnière s'y fait et une nouvelle aile est créée en face (largeur réglable) ; une seule annulation défait les deux.
