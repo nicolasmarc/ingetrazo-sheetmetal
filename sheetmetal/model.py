@@ -388,11 +388,7 @@ def _panel_pieces(part, pan, bends):
     holes = FT.holes_of(part, pan.id)
     if not holes:
         return loop, [list(range(len(loop)))]
-    try:
-        pts, tris = FT.triangulate(loop, [FT.hole_outline(h) for h in holes])
-    except ValueError:                       # holes that cannot be cut (the checks say why)
-        return loop, [list(range(len(loop)))]
-    return list(pts), [list(t) for t in tris]
+    return FT.panel_with_holes(loop, [FT.hole_outline(h) for h in holes])
 
 
 def _panel_loop2(part, pan, bends):

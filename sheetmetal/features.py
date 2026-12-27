@@ -115,67 +115,84 @@ def triangulate(outer, holes=()):
         base = len(pts); pts += H
         hs.append(list(range(base, base + len(H))))
     hs.sort(key=lambda h: -max(pts[i][0] for i in h))
+    PA0 = np.asarray(pts, float)
     for h in hs:
         m = max(range(len(h)), key=lambda k: pts[h[k]][0])
-        M = pts[h[m]]
+        Mi = h[m]; M = PA0[Mi]
         edges = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
         for h2 in hs:
             if h2 is not h:
                 edges += [(h2[i], h2[(i + 1) % len(h2)]) for i in range(len(h2))]
         edges += [(h[i], h[(i + 1) % len(h)]) for i in range(len(h))]
+        E = np.asarray(edges)
+        E0, E1 = PA0[E[:, 0]], PA0[E[:, 1]]
+        cand = sorted(range(len(ring)), key=lambda pos: float(np.linalg.norm(PA0[ring[pos]] - M)))
         best = None
-        for pos, vi in enumerate(ring):
-            P = pts[vi]
-            d = float(np.linalg.norm(P - M))
-            if best is not None and d >= best[0]:
+        for pos in cand:
+            vi = ring[pos]; P = PA0[vi]
+            if np.allclose(P, M):
                 continue
-            if any(_seg_cross(M, P, pts[a], pts[b]) for a, b in edges if vi not in (a, b) and h[m] not in (a, b)):
+            keep = (E[:, 0] != vi) & (E[:, 1] != vi) & (E[:, 0] != Mi) & (E[:, 1] != Mi)
+            c0, c1 = E0[keep], E1[keep]
+
+            def orient(p, q, r):
+                return (q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0])
+            d1 = orient(c0, c1, M); d2 = orient(c0, c1, P)
+            d3 = orient(M, P, c0); d4 = orient(M, P, c1)
+            if np.any((d1 * d2 < -1e-24) & (d3 * d4 < -1e-24)):
                 continue
-            if any(_on_seg(pts[q], M, P) for q in range(len(pts))
-                   if q != vi and q != h[m] and not np.allclose(pts[q], P) and not np.allclose(pts[q], M)):
+            # no other point on the bridge
+            d = P - M; L = float(d @ d)
+            others = np.ones(len(PA0), bool); others[[vi, Mi]] = False
+            others &= np.any(np.abs(PA0 - P) > 1e-12, axis=1) & np.any(np.abs(PA0 - M) > 1e-12, axis=1)
+            Q = PA0[others]
+            sq = (Q - M) @ d / L
+            near = np.linalg.norm(M + np.outer(sq, d) - Q, axis=1)
+            if np.any((sq > 0) & (sq < 1) & (near < 1e-12 * max(1.0, math.sqrt(L)) + 1e-12)):
                 continue
             mid = (M + P) / 2
             if not inside(mid, outer) or any(inside(mid, [pts[i] for i in h2]) for h2 in hs):
                 continue
-            best = (d, pos)
+            best = pos
+            break
         if best is None:
             raise ValueError("hole cannot be joined to the outline")
-        pos = best[1]
+        pos = best
         loop = h[m:] + h[:m] + [h[m]]
         ring = ring[:pos + 1] + loop + ring[pos:]
     tris = []
     V = list(ring)
-    guard = 0
-    while len(V) > 3 and guard < 100000:
-        guard += 1
-        n = len(V); cut = False
-        for i in range(n):
-            a, b, c = V[i - 1], V[i], V[(i + 1) % n]
-            A, B, C = pts[a], pts[b], pts[c]
-            cr = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])
-            if cr <= 1e-18:
-                continue
-            ok = True
-            for q in V:
-                if q in (a, b, c):
-                    continue
-                Q = pts[q]
-                if np.allclose(Q, A) or np.allclose(Q, B) or np.allclose(Q, C):
-                    continue
-                d1 = (B[0] - A[0]) * (Q[1] - A[1]) - (B[1] - A[1]) * (Q[0] - A[0])
-                d2 = (C[0] - B[0]) * (Q[1] - B[1]) - (C[1] - B[1]) * (Q[0] - B[0])
-                d3 = (A[0] - C[0]) * (Q[1] - C[1]) - (A[1] - C[1]) * (Q[0] - C[0])
-                if d1 >= -1e-18 and d2 >= -1e-18 and d3 >= -1e-18:
-                    ok = False; break
-            if ok:
-                tris.append((a, b, c)); del V[i]; cut = True
-                break
-        if not cut:                                    # only flat corners left
-            i = min(range(n), key=lambda i: abs(
-                (pts[V[i]][0] - pts[V[i - 1]][0]) * (pts[V[(i + 1) % n]][1] - pts[V[i - 1]][1])
-                - (pts[V[i]][1] - pts[V[i - 1]][1]) * (pts[V[(i + 1) % n]][0] - pts[V[i - 1]][0])))
-            a, b, c = V[i - 1], V[i], V[(i + 1) % n]
-            tris.append((a, b, c)); del V[i]
+    PA = np.asarray(pts, float)
+    i = 0; fails = 0
+    while len(V) > 3:
+        n = len(V); i %= n
+        a, b, c = V[i - 1], V[i], V[(i + 1) % n]
+        A, B, C = PA[a], PA[b], PA[c]
+        cr = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])
+        ok = cr > 1e-18
+        if ok:
+            idx = np.asarray(V)
+            Q = PA[idx]
+            m = (idx != a) & (idx != b) & (idx != c)
+            for P_ in (A, B, C):
+                m &= np.any(np.abs(Q - P_) > 1e-12, axis=1)
+            if m.any():
+                Q = Q[m]
+                d1 = (B[0] - A[0]) * (Q[:, 1] - A[1]) - (B[1] - A[1]) * (Q[:, 0] - A[0])
+                d2 = (C[0] - B[0]) * (Q[:, 1] - B[1]) - (C[1] - B[1]) * (Q[:, 0] - B[0])
+                d3 = (A[0] - C[0]) * (Q[:, 1] - C[1]) - (A[1] - C[1]) * (Q[:, 0] - C[0])
+                ok = not bool(np.any((d1 >= -1e-18) & (d2 >= -1e-18) & (d3 >= -1e-18)))
+        if ok:
+            tris.append((a, b, c)); del V[i]; fails = 0
+            i = max(i - 1, 0)
+            continue
+        i += 1; fails += 1
+        if fails > len(V):                             # only flat corners left
+            n = len(V)
+            k = min(range(n), key=lambda k: abs(
+                (PA[V[k]][0] - PA[V[k - 1]][0]) * (PA[V[(k + 1) % n]][1] - PA[V[k - 1]][1])
+                - (PA[V[k]][1] - PA[V[k - 1]][1]) * (PA[V[(k + 1) % n]][0] - PA[V[k - 1]][0])))
+            tris.append((V[k - 1], V[k], V[(k + 1) % n])); del V[k]; fails = 0
     if len(V) == 3:
         tris.append(tuple(V))
     tris = [t for t in tris if abs(area2([pts[t[0]], pts[t[1]], pts[t[2]]])) > 1e-20]
@@ -794,4 +811,29 @@ def cut_pieces(tris2, holes):
             new += [c for _s, c in sorted(on)]
         out.append((tid, new))
     return X, out
+
+
+_PANEL_CACHE = {}
+
+
+def panel_with_holes(loop, holes):
+    key = (tuple(np.round(np.asarray(loop, float).ravel() / 1e-11).astype(np.int64)),
+           tuple(tuple(np.round(np.asarray(H, float).ravel() / 1e-11).astype(np.int64)) for H in holes))
+    hit = _PANEL_CACHE.get(key)
+    if hit is None:
+        hit = _panel_with_holes(loop, holes)
+        if len(_PANEL_CACHE) > 256:
+            _PANEL_CACHE.clear()
+        _PANEL_CACHE[key] = hit
+    return list(hit[0]), [list(x) for x in hit[1]]
+
+
+def _panel_with_holes(loop, holes):
+    """A panel outline less its holes, as triangles: ``(points, [loops])``; every outline
+    point stays a corner (shared with the bends)."""
+    try:
+        pts, tris = triangulate(loop, holes)
+    except ValueError:                       # holes that cannot be cut (the checks say why)
+        return list(loop), [list(range(len(loop)))]
+    return list(pts), [list(t) for t in tris]
 

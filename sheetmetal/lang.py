@@ -246,6 +246,9 @@ FR = {
     'Bend angle': 'Angle de pliage',
     'Included angle': 'Angle intérieur',
     'Bend angle: how far the sheet turns (90° for a square bend). Included angle: what is left between the two faces (180° − bend).': "Angle de pliage : de combien la tôle tourne (90° pour un pli d'équerre). Angle intérieur : ce qui reste entre les deux faces (180° − pliage).",
+    'pitch {p}': 'entraxe {p}',
+    '{n} gussets · leg {l}': '{n} goussets · côté {l}',
+    'Ø {d}': 'Ø {d}',
 }
 
 ES = {
@@ -451,6 +454,9 @@ ES = {
     'Bend angle': 'Ángulo de doblez',
     'Included angle': 'Ángulo interior',
     'Bend angle: how far the sheet turns (90° for a square bend). Included angle: what is left between the two faces (180° − bend).': 'Ángulo de doblez: cuánto gira la chapa (90° en un doblez a escuadra). Ángulo interior: lo que queda entre las dos caras (180° − doblez).',
+    'pitch {p}': 'paso {p}',
+    '{n} gussets · leg {l}': '{n} cartelas · lado {l}',
+    'Ø {d}': 'Ø {d}',
 }
 
 TABLES = {"fr": FR, "es": ES}

@@ -290,6 +290,8 @@ class Tool:
         self._editor = None
         self.enabled = True
         self.mode = None          # "hole", "gusset", "rib": the next click places them
+        self.ghost = None         # what that click would place: {"lines", "ok", "text"}
+        self.ghost_at = None
 
     # ---- the part under the tool
     @property
@@ -603,6 +605,8 @@ class Tool:
             if o is None:
                 return False
             self.panel.pick(np.asarray(o, float), np.asarray(u, float))
+            self.ghost = None
+            self.vp.update()
             return True
         h = self.handle_at(ev.position())
         if h is None:
@@ -640,6 +644,15 @@ class Tool:
         return True
 
     def move(self, ev):
+        if self.mode is not None:
+            o, u = self._ray(ev.position())
+            try:
+                self.ghost = self.panel.ghost(np.asarray(o, float), np.asarray(u, float)) if o is not None else None
+            except Exception:                                # noqa: BLE001 — a preview never breaks the tool
+                self.ghost = None
+            self.ghost_at = (float(ev.position().x()), float(ev.position().y()))
+            self.vp.update()
+            return False
         if self.drag is None:
             h = self.handle_at(ev.position())
             if (h is None) != (self.hover is None) or (h and self.hover and h["kind"] != self.hover["kind"]):
@@ -776,9 +789,37 @@ class Tool:
         return True
 
     # ---- drawing
+    def _paint_ghost(self, p):
+        from PySide6.QtCore import QPointF, QRectF, Qt
+        from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
+        gh = self.ghost
+        if self.mode is None or not gh:
+            return
+        col = QColor("#1c7ed6") if gh.get("ok", True) else QColor("#e03131")
+        fill = QColor(col); fill.setAlpha(60)
+        p.setRenderHint(p.RenderHint.Antialiasing)
+        for poly in gh.get("lines", []):
+            q, f = self.px(poly)
+            if not f.all():
+                continue
+            pen = QPen(col, 2.0)
+            p.setPen(pen); p.setBrush(fill if gh.get("fill", True) else Qt.NoBrush)
+            p.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in q]))
+        txt = gh.get("text")
+        if txt and self.ghost_at:
+            f = QFont(); f.setPointSize(10); p.setFont(f); fm = p.fontMetrics()
+            lines = txt.split("\n")
+            w = max(fm.horizontalAdvance(x) for x in lines) + 16; h = 18 * len(lines) + 8
+            r = QRectF(self.ghost_at[0] + 18, self.ghost_at[1] + 18, w, h)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 235)); p.drawRoundedRect(r, 5, 5)
+            p.setPen(col)
+            for k, x in enumerate(lines):
+                p.drawText(QPointF(r.left() + 8, r.top() + 18 + 18 * k), x)
+
     def paint(self, vp, p):
         from PySide6.QtCore import QPointF, QRectF, Qt
         from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
+        self._paint_ghost(p)
         g = self.group()
         if g is None:
             return
@@ -856,8 +897,17 @@ class Tool:
     def _paint_flat_lines(self, g, part, p):
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QColor, QPen
-        segs = []
         t = float(part["t"])
+        key = (id(g), getattr(self.vp.scene, "version", None))
+        if getattr(self, "_flat_cache", (None,))[0] == key:
+            segs = self._flat_cache[1]
+        else:
+            segs = self._flat_segments(part)
+            self._flat_cache = (key, segs)
+        self._draw_flat_segments(g, part, p, segs, t)
+
+    def _flat_segments(self, part):
+        segs = []
         if part.get("kind") == "surface":
             from . import dxf as DX
             dr = DX.flat_drawing(part)
@@ -878,6 +928,11 @@ class Tool:
                 if kind == "centre":
                     A3, B3 = M.flat_to_world(part, [a, b])
                     segs.append((A3, B3, "centre"))
+        return segs
+
+    def _draw_flat_segments(self, g, part, p, segs, t):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QColor, QPen
         if not segs:
             return
         N = np.array([0.0, 0.0, 1.0])
@@ -965,7 +1020,7 @@ class DragFilter:
             k = ev.key()
             if k == Qt.Key_Escape and tl.mode is not None:
                 if t == QEvent.KeyPress:
-                    tl.mode = None; tl.panel.refresh()
+                    tl.mode = None; tl.ghost = None; tl.panel.refresh(); tl.vp.update()
                 ev.accept(); return True
             if k == Qt.Key_Escape and tl.drag is not None:
                 if t == QEvent.KeyPress:
@@ -1441,14 +1496,20 @@ def make_panel(app):
             sel = list(getattr(scene, "selection", []) or [])
             polys, loose, groups = [], [], []
 
-            def pts(f, xf=None):
+            def loop(vs, xf=None):
                 out = []
-                for v in f.vertices:
+                for v in vs:
                     q = v if hasattr(v, "x") else getattr(v, "pos", v)
+                    q = getattr(q, "position", q)
                     if xf is not None:
                         q = xf.map(q)
                     out.append([float(q.x()), float(q.y()), float(q.z())])
                 return out
+
+            def pts(f, xf=None):
+                """A face: its outline, with its holes (perforations kept)."""
+                holes = [loop(h, xf) for h in (getattr(f, "holes", None) or [])]
+                return (loop(f.vertices, xf), holes) if holes else loop(f.vertices, xf)
 
             for it in sel:
                 if hasattr(it, "mesh") and part_of(it) is None:
@@ -1874,55 +1935,165 @@ def make_panel(app):
                                       for q in FT.row_of_holes(c, ax, 1.0, self.hn.value(), self.hp.metres())]
             return lambda c, ax: FT.row_of_holes(c, ax, self.hd.metres(), self.hn.value(), self.hp.metres())
 
-        def place_holes(self, O, D):
+        SNAP = 0.005          # hole rows snap to the face's middle, and to round distances
+
+        def _snap_row(self, pan, c, ax):
+            """Snap a row's centre in a panel: to the panel's middle when near, else its
+            distance to the nearest side to a round value. Returns (centre, distances)."""
+            P = np.asarray(pan.poly, float)
+            lo, hi = P.min(0), P.max(0)
+            c = np.array(c, float)
+            for k in (0, 1):
+                mid = (lo[k] + hi[k]) / 2
+                if abs(c[k] - mid) < 0.04 * (hi[k] - lo[k]):
+                    c[k] = mid
+                else:
+                    near_lo = c[k] - lo[k] < hi[k] - c[k]
+                    d = (c[k] - lo[k]) if near_lo else (hi[k] - c[k])
+                    d = round(d / self.SNAP) * self.SNAP
+                    c[k] = lo[k] + d if near_lo else hi[k] - d
+            return c, (c[0] - lo[0], hi[0] - c[0], c[1] - lo[1], hi[1] - c[1])
+
+        def _plan_holes(self, O, D):
+            """What a click at this ray would cut: a dict with ``group``, ``part``, ``kind``,
+            the holes and their outlines in 3D (``lines``), ``why`` (None when they fit)."""
             hit = self._hit(O, D, ("folded", "surface", "loft"))
             if hit is None:
-                self._say(T("No flat face of a sheet part there."))
                 return None
             g, part, h = hit
             make = self._hole_list()
+            out = {"group": g, "part": part, "kind": part["kind"], "why": None, "text": ""}
+            spec = (T("Ø {d}", d=fmt_len(self.hd.metres())) if self.hshape.currentData() == "round"
+                    else f"{fmt_len(self.hd.metres())} × {fmt_len(self.hw.metres())}")
+            if self.hn.value() > 1:
+                spec += " ×" + str(self.hn.value()) + " · " + T("pitch {p}", p=fmt_len(self.hp.metres()))
             if part["kind"] == "folded":
                 pid = h[1]
                 pans, _b = M.panels(part)
-                ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pans[0].poly))
-                holes = make(h[2], ax)
-                why = FT.holes_fit(part, pid, holes)
-                if why:
-                    self._say(Tool.reason_text((why, None)))
-                    return None
-                self.tool.commit(g, FT.add_holes(part, pid, holes))
-                self.refresh()
-                return g
+                pan = pans[pid]
+                ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pan.poly))
+                c, dist = self._snap_row(pan, h[2], ax)
+                holes = make(tuple(c), ax)
+                out.update(pid=pid, holes=holes, why=FT.holes_fit(part, pid, holes))
+                side = 1.0 if float(np.asarray(D) @ pan.N) < 0 else -1.0
+                lift = pan.N * side * (float(part["t"]) / 2 + 1e-4)
+                out["lines"] = [[pan.world(q) + lift for q in FT.hole_outline(x)] for x in holes]
+                out["text"] = spec + "\n" + "← {a}  → {b}   ↓ {c}  ↑ {d}".format(
+                    a=fmt_len(dist[0]), b=fmt_len(dist[1]), c=fmt_len(dist[2]), d=fmt_len(dist[3]))
+                return out
             pt = np.asarray(h[2], float)
             if part["kind"] == "loft":
                 T3 = LO.facets(part)[h[1]][0]
-                n = np.cross(T3[1] - T3[0], T3[2] - T3[0])
+                n = np.cross(T3[1] - T3[0], T3[2] - T3[0]); n = n / max(np.linalg.norm(n), 1e-18)
                 ax = np.cross(n, T3[1] - T3[0]); ax = ax / max(np.linalg.norm(ax), 1e-18)
                 holes = []
                 for q in make((0.0, 0.0), (1.0, 0.0)):
                     x = {k: v for k, v in q.items() if k not in ("c", "a")}
                     x.update({"p3": pt.tolist(), "ax3": ax.tolist(), "off": float(q["c"][0])})
                     holes.append(x)
-                why = LO.holes_fit(part, holes)
-                if why:
-                    self._say(Tool.reason_text((why, None)))
-                    return None
-                new = copy.deepcopy(part); new["holes"] = list(part.get("holes", [])) + holes
-                self.tool.commit(g, new)
-                self.refresh()
-                return g
+                out.update(holes=holes, why=LO.holes_fit(part, holes))
+                Y = np.cross(n, ax)
+                side = 1.0 if float(np.asarray(D) @ n) < 0 else -1.0
+                lines = []
+                for q in make((0.0, 0.0), (1.0, 0.0)):
+                    lines.append([pt + ax * e[0] + Y * e[1] + n * side * (float(part["t"]) / 2 + 1e-4)
+                                  for e in FT.hole_outline(q)])
+                out["lines"] = lines; out["text"] = spec
+                return out
+            # a part made from faces: the flat face under the click
+            P3 = np.asarray(part["points"], float)
+            tris = [tuple(t_) for t_ in part["tris"]]
+            region, n0 = FT._plane_region(P3, tris, h[1])
+            a0 = P3[tris[region[0]][0]]
+            X = P3[tris[region[0]][1]] - a0; X = X / np.linalg.norm(X); Y = np.cross(n0, X)
+            cnt = {}
+            for r_ in region:
+                t_ = tris[r_]
+                for k in range(3):
+                    e = (min(t_[k], t_[(k + 1) % 3]), max(t_[k], t_[(k + 1) % 3]))
+                    cnt[e] = cnt.get(e, 0) + 1
+            best = max((e for e, n_ in cnt.items() if n_ == 1),
+                       key=lambda e: float(np.linalg.norm(P3[e[0]] - P3[e[1]])))
+            d3 = P3[best[1]] - P3[best[0]]
+            ax2 = np.array([float(d3 @ X), float(d3 @ Y)]); ax2 = ax2 / max(np.linalg.norm(ax2), 1e-18)
+            c2 = (float((pt - a0) @ X), float((pt - a0) @ Y))
+            holes = make(c2, ax2)
+            side = 1.0 if float(np.asarray(D) @ n0) < 0 else -1.0
+            lift = n0 * side * (float(part["t"]) / 2 + 1e-4)
+            out["lines"] = [[a0 + q[0] * X + q[1] * Y + lift for q in FT.hole_outline(x)] for x in holes]
+            out.update(holes=holes, ti=h[1], point=pt, text=spec)
+            return out
 
-            def outlines(a, X, Y, border):
-                c = (float((pt - a) @ X), float((pt - a) @ Y))
-                return [FT.hole_outline(x) for x in make(c, FT.longest_edge_dir(border))]
-            try:
-                new = FT.cut_surface_holes(part, h[1], outlines)
-            except ValueError:
-                self._say(T("The holes must stay inside one flat face."))
+        def place_holes(self, O, D):
+            plan = self._plan_holes(O, D)
+            if plan is None:
+                self._say(T("No flat face of a sheet part there."))
                 return None
-            self.tool.commit(g, new)
+            g, part = plan["group"], plan["part"]
+            if plan["why"]:
+                self._say(Tool.reason_text((plan["why"], None)))
+                return None
+            if plan["kind"] == "folded":
+                self.tool.commit(g, FT.add_holes(part, plan["pid"], plan["holes"]))
+            elif plan["kind"] == "loft":
+                new = copy.deepcopy(part); new["holes"] = list(part.get("holes", [])) + plan["holes"]
+                self.tool.commit(g, new)
+            else:
+                pt = plan["point"]; make = self._hole_list()
+
+                def outlines(a, X, Y, border):
+                    c = (float((pt - a) @ X), float((pt - a) @ Y))
+                    return [FT.hole_outline(x) for x in make(c, FT.longest_edge_dir(border))]
+                try:
+                    new = FT.cut_surface_holes(part, plan["ti"], outlines)
+                except ValueError:
+                    self._say(T("The holes must stay inside one flat face."))
+                    return None
+                self.tool.commit(g, new)
             self.refresh()
             return g
+
+        def ghost(self, O, D):
+            """The preview under the cursor while a placing mode is armed."""
+            mode = self.tool.mode
+            if mode == "hole":
+                plan = self._plan_holes(O, D)
+                if plan is None:
+                    return None
+                text = plan["text"]
+                if plan["why"]:
+                    text += "\n" + Tool.reason_text((plan["why"], None))
+                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": text}
+            hit = self._hit(O, D, ("folded",))
+            if hit is None:
+                return None
+            g, part, h = hit
+            if h[1] == 0:
+                return {"lines": [], "ok": False, "text": T("Click on a flange (not on the base plate).")}
+            fid = h[1]
+            if mode == "gusset":
+                legs = (self.gleg.metres(), self.gleg.metres()) if self.gleg.metres() > 0 else None
+                try:
+                    plates = FT.gussets(part, fid, self.gn.value(), legs, self.gt.metres() or None)
+                except ValueError:
+                    return {"lines": [], "ok": False, "text": T("Gussets need a bend between 20° and 160°.")}
+                lines = []
+                for pl in plates:
+                    b = pl["base"]; o = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+                    lines.append([o + q[0] * u + q[1] * v for q in b["poly"]])
+                L = M.flange_by_id(part, fid)["length"]
+                leg = legs[0] if legs else 0.7 * L
+                return {"lines": lines, "ok": True,
+                        "text": T("{n} gussets · leg {l}", n=len(plates), l=fmt_len(leg))}
+            if mode == "rib":
+                n = self.rn.value()
+                if n == 0:
+                    return {"lines": [], "ok": True, "text": T("0 takes the ribs off the flange you click.")}
+                q = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None)
+                V, F = FT.rib_solids(q)
+                return {"lines": [[V[i] for i in f] for f in F], "ok": True,
+                        "text": T("{n} pressed ribs", n=n)}
+            return None
 
         def clear_holes(self):
             items = []

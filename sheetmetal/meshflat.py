@@ -27,8 +27,22 @@ from . import rules
 BEND_DEG = 20.0          # a fold sharper than this is a bend line; gentler: a rolled zone
 
 
+def _newell(P):
+    n = np.zeros(3)
+    for i in range(len(P)):
+        a, b = P[i], P[(i + 1) % len(P)]
+        n += np.array([(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]),
+                       (a[0] - b[0]) * (a[1] + b[1])])
+    ln = np.linalg.norm(n)
+    return n / ln if ln > 0 else n
+
+
 def weld(polygons, tol=1e-7):
-    """``(points (V, 3), triangles)`` from 3D polygons (planar fans), equal points welded."""
+    """``(points (V, 3), triangles)`` from 3D planar faces, equal points welded.
+
+    Each face is a list of points, or ``(outer, [holes])``: it is triangulated in its
+    plane (concave outlines and holes kept), wound like its outer loop."""
+    from . import features as FT
     pts = []; key = {}; tris = []
 
     def vid(p):
@@ -38,12 +52,39 @@ def weld(polygons, tol=1e-7):
         return key[k]
 
     for poly in polygons:
-        ids = [vid(p) for p in poly]
-        ids = [i for k_, i in enumerate(ids) if i != ids[k_ - 1]]
-        for j in range(1, len(ids) - 1):
-            tri = (ids[0], ids[j], ids[j + 1])
+        if isinstance(poly, tuple):
+            outer, holes = poly
+        else:
+            outer, holes = poly, []
+        outer = [np.asarray(p, float) for p in outer]
+        ids = [vid(p) for p in outer]
+        keep = [k_ for k_ in range(len(ids)) if ids[k_] != ids[k_ - 1]]
+        outer = [outer[k_] for k_ in keep]
+        if len(outer) < 3:
+            continue
+        holes = [[np.asarray(p, float) for p in H] for H in (holes or []) if len(H) >= 3]
+        if not holes and len(outer) == 3:
+            tri = tuple(vid(p) for p in outer)
             if len(set(tri)) == 3:
                 tris.append(tri)
+            continue
+        n = _newell(outer)
+        X = outer[1] - outer[0]; X = X - n * (X @ n); X = X / max(np.linalg.norm(X), 1e-30)
+        Y = np.cross(n, X)
+        o = outer[0]
+        flat = lambda P: [np.array([float((q - o) @ X), float((q - o) @ Y)]) for q in P]  # noqa: E731
+        allp = outer + [q for H in holes for q in H]
+        by2 = {}
+        for q3, q2 in zip(allp, flat(allp)):
+            by2[(int(round(q2[0] / 1e-10)), int(round(q2[1] / 1e-10)))] = q3
+        try:
+            P2, t2 = FT.triangulate(flat(outer), [flat(H) for H in holes])
+        except ValueError:
+            P2, t2 = FT.triangulate(flat(outer))
+        for t_ in t2:
+            tri = tuple(vid(by2[(int(round(P2[k][0] / 1e-10)), int(round(P2[k][1] / 1e-10)))]) for k in t_)
+            if len(set(tri)) == 3:
+                tris.append(tri)                        # CCW about n = the outer loop's way
     return np.array(pts), tris
 
 

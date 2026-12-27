@@ -469,3 +469,66 @@ def test_holes_on_a_loft_by_click_and_signed_angles(win, tmp_path):
     panel.bstyle.setCurrentIndex(1)
     txt = open(panel.export_dxf(str(tmp_path / "l2.dxf")), encoding="cp1252").read()
     assert "HAUT" in txt or "BAS" in txt
+
+
+def test_preview_follows_the_cursor_before_the_click(win):
+    app, w = win
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    p2, fid = ui.M.add_flange(ui.part_of(g), 0, 1, math.pi / 2, 0.06)
+    tool.commit(g, p2)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    b = ui.part_of(g)["base"]
+    near_mid = np.asarray(b["origin"]) + 0.152 * np.asarray(b["u"]) + 0.1 * np.asarray(b["v"])
+    pos = tool.px([near_mid])[0][0]
+
+    def hover(pt):
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(*pt), vp.mapToGlobal(QPointF(*pt)),
+                                               Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        _pump(app, 0.02)
+    panel.hd.set_metres(0.01); panel.hn.setValue(3); panel.hp.set_metres(0.04)
+    panel.arm("hole"); hover(pos)
+    gh = tool.ghost
+    assert gh and gh["ok"] and len(gh["lines"]) == 3 and "←" in gh["text"]
+    vp.repaint(); _pump(app, 0.05)                                   # the preview paints
+    # it snaps to the middle of the plate
+    plan = panel._plan_holes(*[np.asarray(x, float) for x in tool._ray(QPointF(*pos))])
+    assert plan["holes"][1]["c"][0] == pytest.approx(0.15) and plan["holes"][1]["c"][1] == pytest.approx(0.1)
+    # gussets and ribs preview on a flange
+    pans, _b = ui.M.panels(ui.part_of(g)); fl = pans[fid]
+    panel.arm("gusset")
+    gh = panel.ghost(fl.world(np.array([0.1, 0.03])) + fl.N, -fl.N)
+    assert gh["ok"] and len(gh["lines"]) == panel.gn.value()
+    panel.arm("rib")
+    gh = panel.ghost(fl.world(np.array([0.1, 0.03])) + fl.N, -fl.N)
+    assert gh["ok"] and len(gh["lines"]) == 5 * panel.rn.value()
+    # Esc: no mode, no preview
+    from PySide6.QtGui import QKeyEvent
+    QApplication.sendEvent(vp, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier)); _pump(app, 0.05)
+    assert tool.mode is None and tool.ghost is None
+    assert len(ui.part_of(g).get("holes", [])) == 0                 # nothing placed
+
+
+def test_faces_with_holes_become_a_sheet_with_its_holes(win):
+    app, w = win
+    from PySide6.QtGui import QVector3D as V
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    m = vp.scene.mesh
+    for f in list(m.faces):
+        m.remove_face(f)
+    hole = [V(0.1 + 0.02 * math.cos(a), 0.05 + 0.02 * math.sin(a), 0.0) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
+    m.add_face([V(0, 0, 0), V(0.3, 0, 0), V(0.3, 0.2, 0), V(0.2, 0.2, 0), V(0.2, 0.1, 0), V(0, 0.1, 0)][::1], [hole[::-1]])
+    m.add_face([V(0.3, 0, 0), V(0.3, 0, 0.05), V(0.3, 0.2, 0.05), V(0.3, 0.2, 0)])
+    vp.scene.version += 1
+    g = panel.convert_faces(); _pump(app, 0.05)
+    part = ui.part_of(g)
+    r = ui.MF.report(part)
+    hole_area = abs(ui.FT.area2([(p.x(), p.y()) for p in hole]))
+    assert r["area"] == pytest.approx(0.3 * 0.1 + 0.1 * 0.1 + 0.2 * 0.05 - hole_area, rel=1e-5)   # L-shaped face kept
+    from sheetmetal import dxf
+    assert len(dxf.flat_drawing(part)["hole"]) == 1

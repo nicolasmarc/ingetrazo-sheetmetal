@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 — not released
+
+FR : aperçu sous le curseur avant le clic pour les perçages (cotes aux bords de la face en direct, calage au milieu de la face et sur des distances rondes de 5 mm, rouge quand ça ne rentre pas, avec la raison), les goussets et les nervures ; Échap annule. Une face IngeTrazo percée convertie en tôle garde ses perçages (et une face concave est triangulée correctement). Fini le lag avec des perçages : triangulation vectorisée (60× plus rapide) et dessin du développé à l'écran mis en cache.
+
+EN: preview under the cursor before the click for holes (live distances to the face's sides, snapping to the face's middle and to round 5 mm distances, red when they do not fit, with the reason), gussets and ribs; Esc cancels. An IngeTrazo face with holes turned into a sheet keeps its holes (and a concave face is triangulated right). No more lag with holes: vectorised triangulation (60× faster) and the on-screen flat pattern lines cached.
+
 ## 0.3.1 — not released
 
 FR : perçages et lumières sur les lissages (clic sur la tôle ; la ligne fait le tour du lissage ; ancrés en 3D, ils suivent la pièce déplacée ou tournée ; découpe exacte dans le développé, solide fermé épaissi le long des génératrices). Angles de pli des DXF signés par défaut (90°, -125° : moins = vers le bas vu du dessin), ou avec HAUT / BAS ; angle de pliage ou angle intérieur (180° − pliage), choix mémorisés.
