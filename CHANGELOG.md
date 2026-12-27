@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8 — not released
+
+FR : barre d'outils Tôlerie (déplaçable comme les barres d'IngeTrazo) : tôle de base, lissage, faces → tôle, déplier, replier, DXF, perçages, ouïes et emboutis, ourlet, décrochement, goussets, nervures, tenons et mortaises, charnière, nomenclature, matière. Un outil qui pose quelque chose reste enfoncé tant qu'il attend le clic (re-cliquer : il s'arrête) ; le panneau n'ouvre que la section de ses réglages et replie les autres. Menu Extensions → « Tôlerie : afficher la barre d'outils ».
+
+EN: Sheet Metal toolbar (movable like IngeTrazo's own): base plate, loft, faces to sheet, unfold, refold, DXF, holes, louvres and embosses, hem, jog, gussets, ribs, tabs and slots, hinge, bill of sheets, material. A tool that places something stays down while it waits for the click (click again: it stops); the panel opens just its settings and folds the others. Extensions menu → "Sheet Metal: show the toolbar".
+
 ## 0.3.7 — not released
 
 FR : Ctrl + clic sur des flèches bleues ou jaunes pour choisir les bords à plier ou tirer ensemble (un, deux, trois…), entourés en orange ; on en tire un, tous suivent ; Échap ou clic dans le vide vide le choix. La coupe des retours intérieurs dans les angles se fait toute seule après chaque modification (ajout un par un, allongement, suppression), plus seulement avec Maj ; changer onglet / joint plat s'applique tout de suite à la pièce sélectionnée.

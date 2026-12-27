@@ -1187,6 +1187,7 @@ def make_panel(app):
             self.sections = {}
             outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
             sc = QScrollArea(); sc.setWidgetResizable(True); outer.addWidget(sc)
+            self._scroll = sc
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             body = QWidget(); sc.setWidget(body)
             lay = QVBoxLayout(body)
@@ -1560,6 +1561,7 @@ def make_panel(app):
             head.toggled.connect(apply)
             apply(shown, save=False)
             self.sections[key] = head
+            head._sm_box = box
             return box, inner
 
         def _pair(self, a, b):
@@ -2110,6 +2112,28 @@ def make_panel(app):
         def _say(self, text, bad=True):
             col = "#c0392b" if bad else "#1a7f4b"
             self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
+
+        TOOL_SECTIONS = ("new", "material", "loft", "holes", "reinf", "edges", "forming", "assembly", "rules")
+
+        def focus_section(self, key):
+            """Open the settings a toolbar button needs and fold the other tool sections away,
+            so the panel shows just that (the selected part's section stays as it is)."""
+            for k in self.TOOL_SECTIONS:
+                head = self.sections.get(k)
+                if head is not None and head.isChecked() != (k == key):
+                    head.setChecked(k == key)
+            head = self.sections.get(key)
+            if head is not None:
+                try:
+                    self._scroll.ensureWidgetVisible(head._sm_box, 0, 0)
+                except Exception:                            # noqa: BLE001
+                    pass
+            dock = getattr(self, "_dock", None)
+            if dock is not None:
+                try:
+                    self.app.show_panel(dock)
+                except Exception:                            # noqa: BLE001
+                    pass
 
         def _corner_changed(self):
             from PySide6.QtCore import QSettings
@@ -2724,6 +2748,85 @@ def make_panel(app):
     return Panel()
 
 
+TOOLBAR = (
+    # (icon, text, what it does, section shown, mode it arms)
+    ("plate", "Base plate", "create_plate", "new", None),
+    ("loft", "Sheet loft", "create_loft", "loft", None),
+    ("stretch", "Make the selected faces a sheet", "convert_faces", "new", None),
+    None,
+    ("unfold", "Unfold", "unfold", None, None),
+    ("refold", "Refold", "refold", None, None),
+    ("dxf", "Export the flat pattern (DXF)…", "export_dxf", None, None),
+    None,
+    ("hole", "Holes and slots", "hole", "holes", "hole"),
+    ("louvre", "Louvres and embosses", "form", "forming", "form"),
+    None,
+    ("hem", "Hem", "hem", "edges", "hem"),
+    ("jog", "Jog", "jog", "edges", "jog"),
+    ("gusset", "Welded gussets", "gusset", "reinf", "gusset"),
+    ("rib", "Pressed ribs", "rib", "reinf", "rib"),
+    None,
+    ("tabs", "Tabs and slots", "tabs", "assembly", "tabs"),
+    ("hinge", "Hinge", "hinge", "assembly", "hinge"),
+    ("bom", "Bill of sheets (CSV)…", "export_bom", None, None),
+    None,
+    ("material", "Material", None, "material", None),
+)
+
+
+def make_toolbar(app, panel):
+    """The Sheet Metal toolbar: every function one click away. A tool that places something
+    arms it (the button stays down while it waits for the click in the model) and opens just
+    its settings in the panel."""
+    from PySide6.QtCore import QSize, Qt
+    from PySide6.QtWidgets import QToolBar
+    win = app.window
+    bar = QToolBar(T("Sheet Metal"), win)
+    bar.setObjectName("sheetmetal_toolbar")
+    bar.setIconSize(QSize(24, 24))
+    acts = {}
+    for item in TOOLBAR:
+        if item is None:
+            bar.addSeparator(); continue
+        ic, text, what, section, mode = item
+        act = bar.addAction(icon(ic), T(text))
+        act.setToolTip(T(text))
+        if mode is not None:
+            act.setCheckable(True)
+
+        def run(_checked=False, what=what, section=section, mode=mode, act=act):
+            if section:
+                panel.focus_section(section)
+            if mode is not None:
+                if panel.tool.mode == mode:                  # pressed again: stand down
+                    panel.tool.mode = None; panel.tool.ghost = None
+                    panel.refresh(); app.viewport.update()
+                else:
+                    panel.arm(mode)
+            elif what == "unfold":
+                panel.set_flat(True)
+            elif what == "refold":
+                panel.set_flat(False)
+            elif what:
+                getattr(panel, what)()
+            sync()
+        act.triggered.connect(run)
+        acts[(ic, mode)] = (act, mode)
+
+    def sync():
+        m = panel.tool.mode
+        for act, mode in acts.values():
+            if mode is not None and act.isChecked() != (m == mode):
+                act.setChecked(m == mode)
+    bar._sm_sync = sync
+    try:
+        win.addToolBar(Qt.TopToolBarArea, bar)
+        win.insertToolBarBreak(bar)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return bar
+
+
 def setup_ui(app):
     from PySide6.QtCore import QTimer
     panel = make_panel(app)
@@ -2731,6 +2834,14 @@ def setup_ui(app):
         dock = app.add_panel(T("Sheet Metal"), panel, icon=icon("flange"))
     except TypeError:                                        # older IngeTrazo: no tab icon
         dock = app.add_panel(T("Sheet Metal"), panel)
+    panel._dock = dock
+    bar = None
+    try:
+        bar = make_toolbar(app, panel)
+        panel._toolbar = bar
+        app.restore_toolbar_layout()
+    except Exception:                                        # noqa: BLE001 — the panel still works
+        bar = None
     tool = panel.tool
     app.add_overlay(tool.paint)
     flt = DragFilter(tool)
@@ -2752,6 +2863,11 @@ def setup_ui(app):
             key = (g, tuple(id(x) for x in tool.groups()))
         except Exception:                                    # noqa: BLE001
             key = (g, ())
+        if bar is not None:
+            try:
+                bar._sm_sync()
+            except Exception:                                # noqa: BLE001
+                pass
         if key != state["sel"]:
             state["sel"] = key
             if tool.last is not None and tool.last["group"] is not g:
@@ -2763,6 +2879,8 @@ def setup_ui(app):
     try:
         app.add_menu_action(T("Sheet Metal: base plate"), panel.create_plate)
         app.add_menu_action(T("Sheet Metal: sheet loft"), panel.create_loft)
+        if bar is not None:
+            app.add_menu_action(T("Sheet Metal: show the toolbar"), lambda *_a: (bar.show(), bar.raise_()))
     except Exception:                                        # noqa: BLE001
         pass
     return panel, dock

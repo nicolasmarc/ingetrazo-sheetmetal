@@ -303,6 +303,12 @@ FR = {
     'Butt joint': 'Joint plat',
     "Lips on two walls, folded inward, meeting over a corner: how they are cut (done by itself after every change).": "Retours de deux murs, pliés vers l'intérieur, qui se rejoignent dans un angle : comment ils sont coupés (fait tout seul après chaque changement).",
     'Inward lips in a corner': 'Retours intérieurs dans un angle',
+    'Hinge': 'Charnière',
+    'Louvres and embosses': 'Ouïes et emboutis',
+    'Pressed ribs': 'Nervures embouties',
+    'Sheet Metal: show the toolbar': "Tôlerie : afficher la barre d'outils",
+    'Tabs and slots': 'Tenons et mortaises',
+    'Welded gussets': 'Goussets soudés',
 }
 
 ES = {
@@ -565,6 +571,12 @@ ES = {
     'Butt joint': 'Junta a tope',
     "Lips on two walls, folded inward, meeting over a corner: how they are cut (done by itself after every change).": 'Pestañas de dos paredes, dobladas hacia dentro, que se juntan en una esquina: cómo se cortan (se hace solo tras cada cambio).',
     'Inward lips in a corner': 'Pestañas interiores en una esquina',
+    'Hinge': 'Bisagra',
+    'Louvres and embosses': 'Persianas y embutidos',
+    'Pressed ribs': 'Nervios embutidos',
+    'Sheet Metal: show the toolbar': 'Chapa: mostrar la barra de herramientas',
+    'Tabs and slots': 'Lengüetas y ranuras',
+    'Welded gussets': 'Cartelas soldadas',
 }
 
 TABLES = {"fr": FR, "es": ES}

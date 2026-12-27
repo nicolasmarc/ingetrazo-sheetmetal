@@ -692,3 +692,27 @@ def test_ctrl_click_picks_edges_and_lips_cut_themselves(win):
     assert all(max(f.get("taper", [0, 0])) == 0 for f in ui.part_of(g)["flanges"][4:])
     assert ui.M.collisions(ui.part_of(g)) == []
     panel.lip_corner.setCurrentIndex(0)
+
+
+def test_toolbar_has_every_tool_and_opens_its_settings(win):
+    app, w = win
+    from PySide6.QtWidgets import QToolBar
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    bar = w.findChild(QToolBar, "sheetmetal_toolbar")
+    assert bar is not None and bar.isVisible()
+    acts = {a.text(): a for a in bar.actions() if a.text()}
+    assert len(acts) == len([x for x in ui.TOOLBAR if x])
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    acts[ui.T("Base plate")].trigger(); _pump(app, 0.05)
+    g = tool.group() or vp.scene.groups[-1]
+    assert ui.is_sheet(g)
+    hole = acts[ui.T("Holes and slots")]
+    hole.trigger(); _pump(app, 0.05)
+    assert tool.mode == "hole" and hole.isChecked()
+    assert panel.sections["holes"].isChecked() and not panel.sections["edges"].isChecked()
+    hole.trigger(); _pump(app, 0.05)                       # pressed again: stands down
+    assert tool.mode is None and not hole.isChecked()
+    acts[ui.T("Hem")].trigger(); _pump(app, 0.05)
+    assert tool.mode == "hem" and panel.sections["edges"].isChecked() and not panel.sections["holes"].isChecked()
+    assert not hole.isChecked() and acts[ui.T("Hem")].isChecked()
+    tool.mode = None

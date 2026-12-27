@@ -16,6 +16,7 @@ def _keys():
                 out.add(node.args[0].value)
     from sheetmetal import ui
     out.update(ui.MATERIAL_NAMES.values()); out.update(ui.SHAPE_NAMES.values())
+    out.update(item[1] for item in ui.TOOLBAR if item)
     return out
 
 
