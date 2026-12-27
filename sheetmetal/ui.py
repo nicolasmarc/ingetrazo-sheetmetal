@@ -908,7 +908,9 @@ def make_panel(app):
             f = QFormLayout(); gl.addLayout(f)
             self.w = L(0.3, 0.001); self.d = L(0.2, 0.001)
             f.addRow(T("Width"), self.w); f.addRow(T("Depth"), self.d)
-            hint = QLabel(T("A flat face selected in the model is used as the plate's outline."))
+            hint = QLabel(T("A flat face selected in the model is used as the plate's outline. "
+                            "Two outlines selected (a rectangle and a circle, at two heights) "
+                            "make the sheet loft between them."))
             hint.setWordWrap(True); hint.setStyleSheet("color:#666"); gl.addWidget(hint)
 
             # material
@@ -1228,7 +1230,59 @@ def make_panel(app):
             part["tilt"] = [float(self.tx.value()), float(self.ty.value())]
             return part
 
+        def _drawn_outlines(self):
+            """Closed outlines drawn in the model and selected: faces, or closed chains of
+            selected lines (a circle drawn without its face). ``[(points, faces, edges)]``."""
+            scene = self.app.viewport.scene
+            sel = list(getattr(scene, "selection", []) or [])
+
+            def xyz(q):
+                q = q if hasattr(q, "x") else getattr(q, "position", getattr(q, "pos", q))
+                return (round(float(q.x()), 9), round(float(q.y()), 9), round(float(q.z()), 9))
+
+            out = []
+            faces = [it for it in sel if hasattr(it, "vertices") and not hasattr(it, "mesh")]
+            for f in faces:
+                out.append(([list(xyz(v)) for v in f.vertices], [f], []))
+            segs = []
+            for it in sel:
+                if hasattr(it, "a") and hasattr(it, "b") and not hasattr(it, "vertices"):
+                    segs.append((xyz(it.a), xyz(it.b), it))
+                elif hasattr(it, "v0") and hasattr(it, "v1") and not hasattr(it, "vertices"):
+                    segs.append((xyz(it.v0), xyz(it.v1), it))
+            on_faces = set()
+            for f in faces:
+                vs = [xyz(v) for v in f.vertices]
+                for i in range(len(vs)):
+                    on_faces.add(frozenset((vs[i], vs[(i + 1) % len(vs)])))
+            segs = [sg for sg in segs if frozenset((sg[0], sg[1])) not in on_faces]
+            nxt = {}
+            for a, b, e in segs:
+                nxt.setdefault(a, []).append((b, e)); nxt.setdefault(b, []).append((a, e))
+            used = set()
+            for start in list(nxt):
+                if any(id(e) in used for _b, e in nxt[start]) and all(id(e) in used for _b, e in nxt[start]):
+                    continue
+                loop = [start]; edges = []; prev = None; cur = start
+                while True:
+                    cands = [(b, e) for b, e in nxt.get(cur, []) if id(e) not in used]
+                    if not cands:
+                        break
+                    b, e = cands[0]; used.add(id(e)); edges.append(e)
+                    if b == start:
+                        out.append(([list(p) for p in loop], [], edges)); break
+                    loop.append(b); prev, cur = cur, b
+            return out
+
         def create_loft(self):
+            outlines = self._drawn_outlines()
+            if len(outlines) == 2:
+                return self.loft_between(outlines)
+            if len(outlines) == 1 or len(outlines) > 2:
+                self.info.setText("<span style='color:#c0392b'>" + T(
+                    "Select exactly two closed outlines (for example a rectangle and a circle), "
+                    "or nothing to use the values of the Sheet loft section.") + "</span>")
+                return None
             try:
                 part = self._loft_part()
                 LO.rulings(part)
@@ -1239,10 +1293,64 @@ def make_panel(app):
                 return
             self._add_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
 
+        def loft_between(self, outlines):
+            """A sheet loft between the two outlines drawn and selected in the model; the
+            outlines are used up (one undo step brings them back)."""
+            from core.history import SnapshotImport
+            s = self.settings()
+            (pa, fa, ea), (pb, fb, eb) = sorted(outlines, key=lambda o: np.mean(np.asarray(o[0])[:, 2]))
+            try:
+                part = LO.new_loft_between(pa, pb, t=s["t"], material=s["material"], k=s["k"],
+                                           seam=int(self.seam.value()))
+                LO.rulings(part)
+            except ValueError as exc:
+                msg = (T("Both sections must be convex.") if "convex" in str(exc)
+                       else T("No developable sheet between these sections (top tilted too far?)."))
+                self.info.setText("<span style='color:#c0392b'>" + msg + "</span>")
+                return None
+            part["flange_min"] = s["flange_min"]
+            g = new_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
+            vp = self.app.viewport
+            faces = fa + fb; edges = ea + eb
+
+            def mutate(scene):
+                m = scene.mesh
+                border = list(edges)
+                for f in faces:
+                    try:
+                        for lp in (f.loop, *f.hole_loops):
+                            for i in range(len(lp)):
+                                e = m.find_edge(lp[i], lp[(i + 1) % len(lp)])
+                                if e is not None:
+                                    border.append(e)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                for f in faces:
+                    try:
+                        m.remove_face(f)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                for e in border:
+                    try:
+                        if not e.faces and e in m.edges:
+                            m.remove_edge(e)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                scene.groups.append(g)
+
+            vp.history.execute(SnapshotImport(mutate))
+            try:
+                vp.scene.selection.clear(); vp.scene.selection.add(g)
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.notify_scene_changed(); vp.update()
+            self.refresh()
+            return g
+
         def update_loft(self):
             g = self.tool.group()
             part = part_of(g) if g is not None else None
-            if part is None or part.get("kind") != "loft":
+            if part is None or part.get("kind") != "loft" or "bottom3" in part:
                 return
             new = self._loft_part()
             new["origin"] = part["origin"]; new["flat"] = part.get("flat", False)

@@ -118,12 +118,80 @@ def _supports(P, n_own, Q, toward):
     return best
 
 
-def rulings(part):
-    """The sheet's rulings: ``(A (nA, 3), B (nB, 3), seq [(ia, ib)], fold ruling indices)``.
+def _plane(P):
+    """Centre, unit normal (Newell) and in-plane axes of a closed 3D outline."""
+    P = np.asarray(P, float)
+    n = np.zeros(3)
+    for i in range(len(P)):
+        n += np.cross(P[i], P[(i + 1) % len(P)])
+    n /= max(np.linalg.norm(n), 1e-18)
+    c = P.mean(0)
+    u = P[0] - c; u -= n * np.dot(u, n); u /= max(np.linalg.norm(u), 1e-18)
+    return c, n, u, np.cross(n, u)
 
-    ``seq`` walks once round the sheet from the seam back to it: each step moves along
-    the bottom or along the top by one point. Each step's triangle lies in a plane that
-    touches the sheet all along it, so the sheet is developable."""
+
+def new_loft_between(bottom, top, t=0.002, material="steel", k=None, seam=0) -> dict:
+    """A sheet loft between two outlines drawn in the model (world points, metres):
+    the lower one (along their mean normal) is the bottom."""
+    A = np.asarray(bottom, float); B = np.asarray(top, float)
+    cA, nA, _u, _v = _plane(A); cB, nB, _u, _v = _plane(B)
+    if np.dot(cB - cA, nA) < 0:
+        nA = -nA
+    if np.dot(cB - cA, nA) < 0 or (abs(np.dot(cB - cA, nA)) < 1e-9):
+        raise ValueError("the two sections must lie on different planes")
+    mat = rules.material(material)
+    return {"v": 1, "kind": "loft", "t": float(t), "material": material,
+            "k": float(k) if k is not None else mat["k"], "r": mat["rmin"] * float(t),
+            "flat": False, "bottom3": A.tolist(), "top3": B.tolist(), "seam": int(seam),
+            "origin": [float(cA[0]), float(cA[1]), float(min(A[:, 2].min(), B[:, 2].min()))]}
+
+
+def _ccw_about(P, n):
+    c = P.mean(0)
+    a = 0.0
+    for i in range(len(P)):
+        a += np.dot(np.cross(P[i] - c, P[(i + 1) % len(P)] - c), n)
+    return P if a > 0 else P[::-1]
+
+
+def _convex3(P, n):
+    c, _n, u, v = _plane(P)
+    Q = np.c_[(P - c) @ u, (P - c) @ v]
+    if np.dot(np.cross(u, v), n) < 0:
+        Q = Q[::-1]
+    return is_convex(Q)
+
+
+def sections(part):
+    """``(A, nA, B, nB)``: the bottom outline (3D, counter-clockwise about ``nA``, starting at
+    the seam point) and the top one (counter-clockwise about ``nB``, both normals facing the
+    same way, ``nA`` towards the top)."""
+    if "bottom3" in part:
+        A = np.asarray(part["bottom3"], float); B = np.asarray(part["top3"], float)
+        cA, nA, _u, _v = _plane(A); cB, nB, _u, _v = _plane(B)
+        if np.dot(cB - cA, nA) < 0:
+            nA = -nA
+        if np.dot(nB, nA) < 0:
+            nB = -nB
+        A = _ccw_about(A, nA); B = _ccw_about(B, nB)
+        # drop points on a straight run (a drawn rectangle may carry extra points)
+        def clean(P, n):
+            keep = []
+            for i in range(len(P)):
+                a, b, c = P[i - 1], P[i], P[(i + 1) % len(P)]
+                if np.linalg.norm(np.cross(b - a, c - b)) > 1e-9 * max(1e-9, np.linalg.norm(c - a)) ** 1:
+                    keep.append(b)
+            return np.array(keep)
+        A = clean(A, nA); B = clean(B, nB)
+        if not _convex3(A, nA) or not _convex3(B, nB):
+            raise ValueError("sections must be convex")
+        k = int(part.get("seam", 0)) % len(A)
+        mid = (A[k] + A[(k + 1) % len(A)]) / 2
+        A = np.vstack([A[: k + 1], [mid], A[k + 1:]])
+        A = np.roll(A, -(k + 1), axis=0)
+        if np.min((B - cA) @ nA) <= 1e-9:
+            raise ValueError("the top section must stay above the bottom one")
+        return A, nA, B, nB
     n = int(part.get("segments", 48))
     A2 = outline(part["bottom"], n)
     B2 = outline(part["top"], n)
@@ -144,6 +212,16 @@ def rulings(part):
     nA = np.array([0.0, 0.0, 1.0])
     if np.min((B - O) @ nA) <= 1e-9:
         raise ValueError("the top section must stay above the bottom one")
+    return A, nA, B, nB
+
+
+def rulings(part):
+    """The sheet's rulings: ``(A (nA, 3), B (nB, 3), seq [(ia, ib)], fold ruling indices)``.
+
+    ``seq`` walks once round the sheet from the seam back to it: each step moves along
+    the bottom or along the top by one point. Each step's triangle lies in a plane that
+    touches the sheet all along it, so the sheet is developable."""
+    A, nA, B, nB = sections(part)
     sa = _supports(A, nA, B, nA)                         # for each bottom edge: a top point
     sb = _supports(B, nB, A, -nB)                        # for each top edge: a bottom point
     mA, mB = len(A), len(B)
@@ -259,8 +337,7 @@ def mid_surface(part):
     A, B, seq, _ = rulings(part)
     P = np.vstack([A, B])
     tris = triangles(A, B, seq)
-    O = np.asarray(part.get("origin", (0, 0, 0)), float)
-    axis_b = O; axis_t = top_frame(part)[0]
+    axis_b = A.mean(0); axis_t = B.mean(0)
     nrm = np.zeros_like(P); out = []
     for tri in tris:
         a, b, c = (P[i] for i in tri)
@@ -410,8 +487,9 @@ def flat_placed(part):
     pts, tris = _flat_outline(fa, fb)
     lo, hi = pts.min(0), pts.max(0)
     c = (lo + hi) / 2
-    O = np.asarray(part.get("origin", (0, 0, 0)), float)
-    centre = O[:2] + np.asarray(part.get("offset", (0, 0)), float) / 2
+    A, _nA, B, _nB = sections(part)
+    O = np.array([0.0, 0.0, min(A[:, 2].min(), B[:, 2].min())])
+    centre = (np.vstack([A, B])[:, :2].min(0) + np.vstack([A, B])[:, :2].max(0)) / 2
     sh = centre - c
     P = np.c_[pts + sh, np.full(len(pts), O[2])]
     fa3 = np.c_[fa + sh, np.full(len(fa), O[2])]; fb3 = np.c_[fb + sh, np.full(len(fb), O[2])]

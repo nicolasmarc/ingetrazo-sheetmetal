@@ -54,8 +54,10 @@ FR = {
     "Sheet loft": "Lissage tôle",
     "Width": "Largeur",
     "Depth": "Profondeur",
-    "A flat face selected in the model is used as the plate's outline.":
-        "Une face plane sélectionnée dans le modèle sert de contour à la tôle.",
+    "A flat face selected in the model is used as the plate's outline. Two outlines selected (a rectangle and a circle, at two heights) make the sheet loft between them.":
+        "Une face plane sélectionnée dans le modèle sert de contour à la tôle. Deux contours sélectionnés (un rectangle et un cercle, à deux hauteurs) donnent le lissage tôle entre eux.",
+    "Select exactly two closed outlines (for example a rectangle and a circle), or nothing to use the values of the Sheet loft section.":
+        "Sélectionne exactement deux contours fermés (par exemple un rectangle et un cercle), ou rien pour prendre les valeurs de la section Lissage tôle.",
     "Material": "Matière",
     "Thickness": "Épaisseur",
     "Inner radius": "Rayon intérieur",
@@ -149,8 +151,10 @@ ES = {
     "Sheet loft": "Transición de chapa",
     "Width": "Ancho",
     "Depth": "Fondo",
-    "A flat face selected in the model is used as the plate's outline.":
-        "Una cara plana seleccionada en el modelo sirve de contorno de la chapa.",
+    "A flat face selected in the model is used as the plate's outline. Two outlines selected (a rectangle and a circle, at two heights) make the sheet loft between them.":
+        "Una cara plana seleccionada en el modelo sirve de contorno de la chapa. Dos contornos seleccionados (un rectángulo y un círculo, a dos alturas) dan la transición de chapa entre ellos.",
+    "Select exactly two closed outlines (for example a rectangle and a circle), or nothing to use the values of the Sheet loft section.":
+        "Selecciona exactamente dos contornos cerrados (por ejemplo un rectángulo y un círculo), o nada para usar los valores de la sección Transición de chapa.",
     "Material": "Material",
     "Thickness": "Espesor",
     "Inner radius": "Radio interior",

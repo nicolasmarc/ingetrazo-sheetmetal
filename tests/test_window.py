@@ -236,3 +236,28 @@ def test_dxf_button_opens_the_save_box(win, tmp_path, monkeypatch):
     panel.btn_dxf.click(); _pump(app, 0.05)
     assert seen["start"].endswith(".dxf")
     assert (tmp_path / "from_button.dxf").read_text(encoding="utf-8").startswith("0\nSECTION")
+
+
+def test_loft_between_drawn_rectangle_and_circle(win):
+    app, w = win
+    import math as _m
+    from PySide6.QtGui import QVector3D as V
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    m = vp.scene.mesh
+    rect = m.add_face([V(0.5, 0.0, 0.3), V(0.9, 0.0, 0.3), V(0.9, 0.3, 0.3), V(0.5, 0.3, 0.3)])
+    circ = m.add_face([V(0.7 + 0.1 * _m.cos(2 * _m.pi * k / 48), 0.15 + 0.1 * _m.sin(2 * _m.pi * k / 48), 0.0)
+                       for k in range(48)])
+    vp.scene.selection.clear()
+    vp.scene.selection.add(rect); vp.scene.selection.add(circ)
+    for e in list(m.edges):
+        vp.scene.selection.add(e)                         # a box selection takes the lines too
+    n0 = len(m.faces)
+    g = panel.create_loft(); _pump(app, 0.2)
+    assert g is not None
+    part = ui.part_of(g)
+    assert "bottom3" in part and ui.LO.stretch(part) < 1e-9
+    A, nA, B, nB = ui.LO.sections(part)
+    assert abs(A[:, 2].max()) < 1e-6 and abs(B[:, 2].min() - 0.3) < 1e-6     # circle below, rectangle above (float32)
+    assert len(m.faces) == n0 - 2                         # the outlines are used up
+    vp.history.undo(); _pump(app, 0.1)
+    assert len(m.faces) == n0

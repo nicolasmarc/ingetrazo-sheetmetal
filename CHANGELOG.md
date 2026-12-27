@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 — not released
+
+FR : « Lissage tôle » entre deux contours dessinés et sélectionnés dans le modèle (faces, ou lignes fermées comme un cercle sans face), à n'importe quelle hauteur et décalés : le plus bas est le bas ; les contours sont consommés (une annulation les rend). Sans sélection : les valeurs de la section Lissage tôle, comme avant.
+
+EN: "Sheet loft" between two outlines drawn and selected in the model (faces, or closed lines such as a circle without its face), at any height and offset: the lower one is the bottom; the outlines are used up (one undo brings them back). With nothing selected: the values of the Sheet loft section, as before.
+
 ## 0.2.3 — not released
 
 FR : le bouton « Exporter le développé (DXF)… » ouvre bien la boîte d'enregistrement (le clic passait un faux chemin et rien n'était écrit) ; dossier du document ou dernier dossier utilisé.
