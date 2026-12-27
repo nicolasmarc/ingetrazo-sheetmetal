@@ -377,21 +377,21 @@ def relief_size(part):
 
 def _panel_loop(part, pan, bends, world=True):
     """The panel's outline, in 3D (``world``) or in the flat pattern."""
-    loop = _panel_loop2(part, pan, bends)
+    loop = _panel_loop2(part, pan, bends, flat=not world)
     return [pan.world(q) if world else pan.flat(q) for q in loop]
 
 
-def _panel_pieces(part, pan, bends):
+def _panel_pieces(part, pan, bends, flat=False):
     """The panel as pieces in its own 2D frame: its outline alone, or triangles when it
     has holes. ``(points, [loops])``."""
-    loop = _panel_loop2(part, pan, bends)
+    loop = _panel_loop2(part, pan, bends, flat)
     holes = FT.holes_of(part, pan.id)
     if not holes:
         return loop, [list(range(len(loop)))]
     return FT.panel_with_holes(loop, [FT.hole_outline(h) for h in holes])
 
 
-def _panel_loop2(part, pan, bends):
+def _panel_loop2(part, pan, bends, flat=False):
     """The panel's outline as points: the bend starts (a1, b1) inserted, bend reliefs cut
     where a flange stops short of its edge's end, and the panel's own bend attachment."""
     loop = []
@@ -427,7 +427,7 @@ def _panel_loop2(part, pan, bends):
                     if np.linalg.norm(q1 - b) > 1e-9:
                         pts.append(q1)
         else:
-            pts += FT.tab_points(part, pan, i, a, b)
+            pts += FT.edge_points(part, pan, i, a, b, flat)
         loop += [np.asarray(q, float) for q in pts]
     return loop
 
@@ -464,7 +464,7 @@ def flat_pieces(part):
     vt = _Verts(); loops = []; lines = []
     z = np.array([0.0, 0.0, 1.0])
     for pid, pan in pans.items():
-        pts, lps = _panel_pieces(part, pan, bends)
+        pts, lps = _panel_pieces(part, pan, bends, flat=True)
         ids = [vt.add(np.r_[pan.flat(q), 0.0], z) for q in pts]
         loops += [[ids[i] for i in lp] for lp in lps]
     for fid, bd in bends.items():
@@ -518,10 +518,10 @@ def solid(part):
         return flat_solid(part)
     vt, loops = mid_pieces(part)
     V, F = thicken(vt.pos, vt.nrm, loops, t)
-    RV, RF = FT.rib_solids(part)
-    if len(RV):
-        F = F + [[i + len(V) for i in f] for f in RF]
-        V = np.vstack([V, RV])
+    for RV, RF in (FT.rib_solids(part), FT.hinge_solids(part)):
+        if len(RV):
+            F = F + [[i + len(V) for i in f] for f in RF]
+            V = np.vstack([V, RV])
     return V, F
 
 

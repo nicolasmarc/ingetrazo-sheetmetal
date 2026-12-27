@@ -32,7 +32,7 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 **Renforts** : goussets soudés (plaques triangulaires dans l'angle d'un pli, coin chanfreiné pour dégager le rayon ; chacun est une pièce avec son développé) et nervures embouties en travers d'un pli (montrées sur le modèle, repérées au développé, calque RIB ; la nervure étire un peu le métal, le développé garde le pli simple).
 
-**Assemblage** : tenons et mortaises entre deux pièces sélectionnées (les arêtes d'une pièce posées sur une face de l'autre reçoivent les tenons, la face les mortaises, avec un jeu) ; si une pièce bouge ensuite, le panneau le signale. Nomenclature des tôles en CSV (matière, épaisseur, développé, surface, masse ; pièces identiques comptées ensemble).
+**Assemblage** : tenons et mortaises entre deux pièces sélectionnées (les arêtes d'une pièce posées sur une face de l'autre reçoivent les tenons, la face les mortaises, avec un jeu) ; si une pièce bouge ensuite, le panneau le signale. Charnière entre deux plaques bord à bord (charnons roulés autour d'une broche, alternés, déroulés au développé). Tenons à fleur du bord de l'autre pièce : encoches ouvertes. Aperçu avant d'appliquer. Nomenclature des tôles en CSV (matière, épaisseur, développé, surface, masse ; pièces identiques comptées ensemble).
 
 **Export DXF du développé** (R12) : calques OUTLINE (contour), HOLE (perçages, lumières, mortaises), BEND (axes de pli), BRAKE (plis intérieurs : génératrices d'un lissage regroupées en plis de presse, facettes d'un cône), BEND_LIMIT (début / fin de pli), RULING (génératrices d'un lissage), RIB (nervures), TEXT (angle de chaque pli, signé — 90°, -125° : moins = vers le bas vu du dessin — ou avec HAUT / BAS ; angle de pliage ou angle intérieur au choix ; rayon), dans l'unité du document (`$INSUNITS`).
 
@@ -72,7 +72,7 @@ Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thicknes
 
 **Reinforcement**: welded gussets (triangular plates in a bend's corner, corner cut to clear the radius; each is a part with its own flat pattern) and pressed ribs across a bend (shown on the model, marked on the flat pattern, RIB layer; the rib stretches the metal a little, the flat pattern keeps the plain bend).
 
-**Assembly**: tabs and slots between two selected parts (the edges of one part resting on a face of the other get the tabs, the face the slots, with a clearance); if a part moves afterwards, the panel says so. Bill of sheets as CSV (material, thickness, flat size, area, mass; same parts counted together).
+**Assembly**: tabs and slots between two selected parts (the edges of one part resting on a face of the other get the tabs, the face the slots, with a clearance); if a part moves afterwards, the panel says so. Hinge between two plates edge to edge (knuckles rolled round a pin, taking turns, unrolled in the flat pattern). Tabs flush with the other part's edge: open notches. Preview before applying. Bill of sheets as CSV (material, thickness, flat size, area, mass; same parts counted together).
 
 **Flat pattern DXF export** (R12): layers OUTLINE, HOLE (holes, slots), BEND (bend centre lines), BRAKE (inner bends: a loft's rulings gathered into press-brake lines, a cone's facets), BEND_LIMIT, RULING (a loft's rulings), RIB (pressed ribs), TEXT (each bend's angle, signed — 90°, -125°: minus = down as drawn — or with UP / DOWN; bend angle or included angle, as chosen; radius), in the document's unit (`$INSUNITS`).
 

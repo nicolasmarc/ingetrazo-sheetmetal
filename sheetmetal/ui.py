@@ -558,7 +558,10 @@ class Tool:
             return M.set_flange(part, h["pid"], length=L), L, why
         if h["kind"] == "fold":
             L, why = rules.clamp_length(part, value)
-            p, _fid = M.add_flange(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L)
+            edges = M.free_edges(part, h["pid"]) if h.get("all") else [h["edge"]]
+            p = part
+            for e in edges:
+                p, _fid = M.add_flange(p, h["pid"], e, h["sign"] * math.pi / 2, L)
             return p, L, why
         if h["kind"] == "side":
             lo = rules.min_flange(part)
@@ -640,6 +643,7 @@ class Tool:
             dr["grab"] = s if s is not None else 0.0
             if h["kind"] == "fold":
                 dr["grab"] = 0.0                              # the length is measured from the edge
+                dr["h"] = dict(h, all=bool(ev.modifiers() & Qt.ShiftModifier))
         self.message = None
         return True
 
@@ -661,6 +665,9 @@ class Tool:
             else:
                 self.hover = h
             return False
+        from PySide6.QtCore import Qt
+        if self.drag["h"]["kind"] == "fold":                  # Shift, any time: every free edge
+            self.drag["h"] = dict(self.drag["h"], all=bool(ev.modifiers() & Qt.ShiftModifier))
         v = self._value(ev.position())
         if v is None:
             return True
@@ -806,11 +813,17 @@ class Tool:
             p.setPen(pen); p.setBrush(fill if gh.get("fill", True) else Qt.NoBrush)
             p.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in q]))
         txt = gh.get("text")
+        if txt and not self.ghost_at and gh.get("lines"):
+            q, f = self.px([np.mean(np.asarray(gh["lines"][0], float), axis=0)])
+            if f.all():
+                self.ghost_at = (float(q[0][0]), float(q[0][1]))
         if txt and self.ghost_at:
             f = QFont(); f.setPointSize(10); p.setFont(f); fm = p.fontMetrics()
             lines = txt.split("\n")
             w = max(fm.horizontalAdvance(x) for x in lines) + 16; h = 18 * len(lines) + 8
-            r = QRectF(self.ghost_at[0] + 18, self.ghost_at[1] + 18, w, h)
+            x0 = min(self.ghost_at[0] + 18, self.vp.width() - w - 6)
+            y0 = min(self.ghost_at[1] + 18, self.vp.height() - h - 6)
+            r = QRectF(max(x0, 6), max(y0, 6), w, h)
             p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 235)); p.drawRoundedRect(r, 5, 5)
             p.setPen(col)
             for k, x in enumerate(lines):
@@ -1296,7 +1309,7 @@ def make_panel(app):
             f.addRow(T("Tab width"), self.tw)
             f.addRow(T("Tabs per edge"), self.tn_)
             f.addRow(T("Slot clearance"), self.tgap)
-            self.btn_tabs = QPushButton(icon("tabs"), T("Tabs and slots between the 2 selected parts"))
+            self.btn_tabs = QPushButton(icon("tabs"), T("Tabs and slots: preview, then click to apply"))
             self.btn_tabs.setToolTip(T("The edges of one part that rest on a face of the other get "
                                        "tabs, the face gets the slots. A gusset and its folded part, "
                                        "two plates of a welded box..."))
@@ -1304,7 +1317,26 @@ def make_panel(app):
             self.btn_bom.setToolTip(T("Every sheet part selected (or every one in the model): "
                                       "material, thickness, flat size, area, mass. Same parts counted "
                                       "together."))
-            f.addRow(self.btn_tabs); f.addRow(self.btn_bom)
+            f.addRow(self.btn_tabs)
+            self.hpin = L(0.003, 0.0005, 0.05); self.hk = L(0.01, 0.002, 1.0)
+            self.hgap = L(0.0005, 0.0, 0.01); self.hclear = L(0.0002, 0.0, 0.01)
+            self.hflip = QCheckBox(T("Roll on the other side"))
+            f.addRow(T("Pin Ø"), self.hpin)
+            f.addRow(T("Knuckle length"), self.hk)
+            f.addRow(T("Gap between knuckles"), self.hgap)
+            f.addRow(T("Clearance round the knuckles"), self.hclear)
+            f.addRow(self.hflip)
+            self.btn_hinge = QPushButton(icon("hinge"), T("Hinge between the 2 selected plates"))
+            self.btn_hinge.setToolTip(T("Two plates edge to edge in one plane: their edges get knuckles, "
+                                        "rolled round the pin, one plate after the other; each plate is "
+                                        "cut back where the other's knuckles turn. The flat pattern has "
+                                        "the knuckles unrolled. Preview first, click to apply."))
+            f.addRow(self.btn_hinge)
+            f.addRow(self.btn_bom)
+            for w_ in (self.tw, self.tgap, self.hpin, self.hk, self.hgap, self.hclear):
+                w_.valueChanged.connect(lambda *_a: self._rearm())
+            self.tn_.valueChanged.connect(lambda *_a: self._rearm())
+            self.hflip.toggled.connect(lambda *_a: self._rearm())
 
             # rules
             g, f = self._section(T("Rules"), "rules", QFormLayout, False); lay.addWidget(g)
@@ -1320,7 +1352,8 @@ def make_panel(app):
             note.setWordWrap(True); note.setStyleSheet("color:#666"); f.addRow(note)
 
             help_ = QLabel(T("Yellow arrow: pull or push an edge (on a flange's side: narrower or "
-                             "longer). Blue arrows: fold a flange. Orange arc: bend angle. Green "
+                             "longer). Blue arrows: fold a flange; hold Shift to fold every free edge "
+                             "of that face at once. Orange arc: bend angle. Green "
                              "square: scale. Purple square at a corner: click to close it (one way, "
                              "the other, open). After a drag, type a value. Delete over an arc: "
                              "remove that flange."))
@@ -1338,7 +1371,8 @@ def make_panel(app):
             self.btn_hole_clear.clicked.connect(lambda *_a: self.clear_holes())
             self.btn_gusset.clicked.connect(lambda *_a: self.arm("gusset"))
             self.btn_rib.clicked.connect(lambda *_a: self.arm("rib"))
-            self.btn_tabs.clicked.connect(lambda *_a: self.make_tabs())
+            self.btn_tabs.clicked.connect(lambda *_a: self.arm("tabs"))
+            self.btn_hinge.clicked.connect(lambda *_a: self.arm("hinge"))
             self.btn_bom.clicked.connect(lambda *_a: self.export_bom())
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
             self.btn_fold.clicked.connect(lambda: self.set_flat(False))
@@ -1878,8 +1912,23 @@ def make_panel(app):
 
         # ---- clicks on the part: holes, gussets, ribs
         def arm(self, mode):
-            """The next click on a sheet part in the model places holes, gussets or ribs."""
+            """The next click on a sheet part in the model places holes, gussets or ribs; for
+            tabs and hinges (between the two selected parts) the preview shows at once and a
+            click in the model applies it."""
+            if mode in ("tabs", "hinge"):
+                plan = self._pair_plan(mode)
+                if plan is None or plan.get("error"):
+                    self._say(plan["error"] if plan else
+                              T("Select exactly two folded sheet parts (a gusset and its part, two plates...)."))
+                    self.tool.mode = None; self.tool.ghost = None; self.app.viewport.update()
+                    return
+                self.tool.mode = mode
+                self.tool.ghost = plan["ghost"]; self.tool.ghost_at = None
+                self.info.setText("<b>" + T("Preview: click in the model to apply, Esc to cancel.") + "</b>")
+                self.app.viewport.update()
+                return
             self.tool.mode = mode
+            self.tool.ghost = None
             msg = {"hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
                    "gusset": T("Click on a flange: its bend gets the gussets (Esc: cancel)."),
                    "rib": T("Click on a flange: its bend gets the ribs (Esc: cancel).")}[mode]
@@ -1913,10 +1962,78 @@ def make_panel(app):
             col = "#c0392b" if bad else "#1a7f4b"
             self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
 
+        def _rearm(self):
+            if self.tool.mode in ("tabs", "hinge"):
+                self.arm(self.tool.mode)
+
+        def _pair_plan(self, mode):
+            """The tab joint or hinge the two selected parts would get, with its preview."""
+            gs = [g for g in self.tool.groups() if part_of(g).get("kind") == "folded"]
+            if len(gs) != 2:
+                return None
+            ga, gb = gs
+            err = None
+            for a, b in ((ga, gb), (gb, ga)):
+                pa, pb = part_of(a), part_of(b)
+                try:
+                    if mode == "tabs":
+                        na, nb, info = FT.tab_joint(pa, pb, self.tn_.value(), self.tw.metres() or None,
+                                                    self.tgap.metres())
+                    else:
+                        na, nb, info = FT.hinge_plan(pa, pb, self.hpin.metres(), self.hk.metres(),
+                                                     self.hgap.metres(), self.hclear.metres(),
+                                                     -1.0 if self.hflip.isChecked() else 1.0)
+                except ValueError as ex:
+                    err = err or str(ex)
+                    continue
+                return {"a": a, "b": b, "na": na, "nb": nb, "info": info,
+                        "ghost": self._pair_ghost(mode, na, nb, info, a, b)}
+            msgs = {"slot_edge": T("A slot would cut the edge of a bent face: move the parts so the "
+                                   "tabs land on a flat face, or on the base plate's edge."),
+                    "hinge_short": T("The common edge is too short for three knuckles."),
+                    "hinge_none": T("No two edges lie side by side in one plane: put the plates edge to "
+                                    "edge (a small gap is fine)."),
+                    "no_contact": T("No edge of one part rests on a face of the other: move them together first.")}
+            return {"error": msgs.get(err, msgs["no_contact"] if mode == "tabs" else msgs["hinge_none"])}
+
+        def _pair_ghost(self, mode, na, nb, info, a, b):
+            lines = []
+            if mode == "tabs":
+                pa, _ = M.panels(na); pb, _ = M.panels(nb)
+                base = pa[0]
+                for tb in na["tabs"]:
+                    a2, b2 = base.edge(tb["edge"])
+                    for q in [FT.tab_points(dict(na, tabs=[tb]), base, tb["edge"], a2, b2)]:
+                        if q:
+                            lines.append([base.world(x) for x in q])
+                for h in nb.get("holes", []):
+                    if h.get("joint") == na.get("uid"):
+                        pan = pb[int(h["panel"])]
+                        lines.append([pan.world(x) for x in FT.hole_outline(h, 4)])
+                txt = T("{n} tabs on {e} edges of {a}, slots in {b}", n=info["count"], e=info["edges"],
+                        a=a.name, b=b.name)
+                return {"lines": lines, "ok": True, "text": txt, "fill": True}
+            for part in (na, nb):
+                for c0, c1, R, e, n, o in FT.hinge_tubes(part):
+                    ring = lambda c: [c + R * (math.cos(t_) * n + math.sin(t_) * o)          # noqa: E731
+                                      for t_ in np.linspace(0, 2 * math.pi, 20, endpoint=False)]
+                    lines.append(ring(c0)); lines.append(ring(c1))
+                    lines.append([c0 + n * R, c1 + n * R, c1 - n * R, c0 - n * R])
+            txt = T("{n} knuckles · pin Ø {d} · length {k}", n=info["count"], d=fmt_len(self.hpin.metres()),
+                    k=fmt_len(self.hk.metres()))
+            return {"lines": lines, "ok": True, "text": txt, "fill": False}
+
         def pick(self, O, D):
             """What a click does while a mode is armed (``O``, ``D``: the click's ray)."""
             mode = self.tool.mode
             self.tool.mode = None
+            if mode in ("tabs", "hinge"):
+                plan = self._pair_plan(mode)
+                if plan is None or plan.get("error"):
+                    return None
+                self.tool.commit_many([(plan["a"], plan["na"]), (plan["b"], plan["nb"])])
+                self.refresh()
+                return (plan["a"], plan["b"])
             if mode == "hole":
                 return self.place_holes(O, D)
             if mode in ("gusset", "rib"):
@@ -2056,6 +2173,8 @@ def make_panel(app):
         def ghost(self, O, D):
             """The preview under the cursor while a placing mode is armed."""
             mode = self.tool.mode
+            if mode in ("tabs", "hinge"):
+                return self.tool.ghost                       # it does not follow the cursor
             if mode == "hole":
                 plan = self._plan_holes(O, D)
                 if plan is None:
@@ -2317,6 +2436,8 @@ def make_panel(app):
                         lines.append(T("{n} pressed ribs", n=ribs))
                     if part.get("tabs"):
                         lines.append(T("{n} tabs", n=len(part["tabs"])))
+                    if part.get("hinges"):
+                        lines.append(T("{n} knuckles", n=sum(len(h["own"]) for h in part["hinges"])))
                     for txt in self.joint_problems(part):
                         probs.append(("text", None, txt))
                 html = "<br>".join(lines)

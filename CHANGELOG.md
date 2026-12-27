@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3 — not released
+
+FR : Maj enfoncée sur une flèche bleue : tous les côtés libres de la face se plient d'un coup. Tenons et mortaises : aperçu avant d'appliquer (il suit les réglages), et quand la mortaise tomberait sur le bord de l'autre pièce (plaque posée à fleur au pied d'une autre), elle devient une encoche ouverte dans ce bord au lieu de disparaître. Charnière entre deux plaques bord à bord : charnons roulés autour d'une broche (Ø, longueur, jeu entre charnons, jeu autour, côté), alternés, dégagements chez l'autre plaque, charnons déroulés au développé ; aperçu puis clic.
+
+EN: Shift on a blue arrow folds every free edge of the face at once. Tabs and slots: preview before applying (it follows the settings), and a slot that would land on the other part's edge (a plate set flush at another's foot) becomes a notch open on that edge instead of vanishing. Hinge between two plates edge to edge: knuckles rolled round a pin (Ø, length, gap between knuckles, clearance, side), taking turns, reliefs in the other plate, knuckles unrolled in the flat pattern; preview, then click.
+
 ## 0.3.2 — not released
 
 FR : aperçu sous le curseur avant le clic pour les perçages (cotes aux bords de la face en direct, calage au milieu de la face et sur des distances rondes de 5 mm, rouge quand ça ne rentre pas, avec la raison), les goussets et les nervures ; Échap annule. Une face IngeTrazo percée convertie en tôle garde ses perçages (et une face concave est triangulée correctement). Fini le lag avec des perçages : triangulation vectorisée (60× plus rapide) et dessin du développé à l'écran mis en cache.

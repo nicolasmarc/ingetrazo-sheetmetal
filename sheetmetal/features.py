@@ -205,7 +205,8 @@ def new_uid() -> str:
 
 
 def holes_of(part, pid):
-    return [h for h in part.get("holes", []) if int(h.get("panel", 0)) == pid]
+    """The holes cut inside panel ``pid`` (notches, open on an edge, are part of the outline)."""
+    return [h for h in part.get("holes", []) if int(h.get("panel", 0)) == pid and not h.get("notch")]
 
 
 def row_of_holes(centre, axis, d, count=1, pitch=0.0):
@@ -269,13 +270,15 @@ def hole_checks(part):
     out = []
     outl = [hole_outline(h, 16) for h in part["holes"]]
     for k, h in enumerate(part["holes"]):
+        if h.get("notch"):
+            continue
         pan = pans.get(int(h.get("panel", 0)))
         if pan is None:
             out.append(("hole_lost", None)); continue
         H = outl[k]
         if not _fits(H, pan.poly):
             out.append(("hole_edge", None)); continue
-        if any(j != k and int(o.get("panel", 0)) == pan.id and _overlap2(H, outl[j])
+        if any(j != k and int(o.get("panel", 0)) == pan.id and not o.get("notch") and _overlap2(H, outl[j])
                for j, o in enumerate(part["holes"])):
             out.append(("hole_overlap", None)); continue
         lines = []
@@ -632,12 +635,19 @@ def tab_joint(part_a, part_b, count=2, w=None, gap=0.0002):
         n = max(1, min(int(count), int(ln // (2 * ww)) or 1))
         d = (ub - ua) / max(np.linalg.norm(ub - ua), 1e-18)
         ang = math.atan2(d[1], d[0])
+        from . import model as M
+        pans_b, _bb = M.panels(nb)
         for k in range(n):
             s = (k + 1) * ln / (n + 1)
             na["tabs"].append({"edge": i, "s": s, "w": ww, "h": tb})
             c = ua + d * s
-            nb["holes"].append({"panel": pid, "c": c.tolist(), "w": ww + 2 * gap, "h": ta + 2 * gap,
-                                "a": ang, "joint": na["uid"]})
+            slot = {"panel": pid, "c": c.tolist(), "w": ww + 2 * gap, "h": ta + 2 * gap,
+                    "a": ang, "joint": na["uid"]}
+            if not _fits(hole_outline(slot, 4), pans_b[pid].poly):
+                if pid != 0 or notch_cut(nb, slot) is None:
+                    raise ValueError("slot_edge")
+                slot["notch"] = True                     # open on the partner's edge
+            nb["holes"].append(slot)
         na["joints"].append({"with": nb["uid"], "edge": i, "panel": pid})
         total += n
     return na, nb, {"count": total, "edges": len(found)}
@@ -836,4 +846,230 @@ def _panel_with_holes(loop, holes):
     except ValueError:                       # holes that cannot be cut (the checks say why)
         return list(loop), [list(range(len(loop)))]
     return list(pts), [list(t) for t in tris]
+
+
+# --------------------------------------------------------------------------- notches, hinges
+def notch_cut(part, h):
+    """Where a slot crossing the base outline cuts it: ``(edge, [points])`` — the edge's two
+    crossings and the slot's corners inside, in the edge's order — or None."""
+    from . import model as M
+    pans, _b = M.panels(part)
+    poly = [np.asarray(q, float) for q in pans[0].poly]
+    R = [np.asarray(q, float) for q in hole_outline(h, 4)][::-1]     # counter-clockwise
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        e = b - a; L = float(np.linalg.norm(e)); e = e / L
+        cross = []
+        for k in range(4):
+            p, q = R[k], R[(k + 1) % 4]
+            d = q - p
+            den = d[0] * e[1] - d[1] * e[0]
+            if abs(den) < 1e-15:
+                continue
+            w = a - p
+            tt = (w[0] * e[1] - w[1] * e[0]) / den             # along the slot's side
+            ss = (w[0] * d[1] - w[1] * d[0]) / den             # along the edge
+            if 0 < tt < 1 and 1e-9 < ss < L - 1e-9:
+                cross.append((ss, k, p + tt * d))
+        if len(cross) != 2:
+            continue
+        inner = [k for k in range(4) if inside(R[k], poly) and dist_to_border(R[k], poly) > 1e-12]
+        if len(inner) != 2:
+            return None
+        cross.sort()
+        (s1, k1, x1), (s2, k2, x2) = cross
+        # walk the slot from the first crossing round its inside corners to the second
+        path = []; k = (k1 + 1) % 4
+        while k != (k2 + 1) % 4:
+            path.append(R[k]); k = (k + 1) % 4
+        if any(not (inside(q, poly)) for q in path):            # walked the wrong way round
+            path = []; k = k1
+            while k != k2:
+                path.append(R[k]); k = (k - 1) % 4
+        return i, [x1] + path + [x2]
+    return None
+
+
+def hinge_knuckles(part, i):
+    """The knuckles on base edge ``i``: ``[(s0, s1, hinge)]``."""
+    out = []
+    for hg in part.get("hinges", []):
+        if hg["edge"] == i:
+            out += [(float(a), float(b), hg) for a, b in hg["own"]]
+    return out
+
+
+def curl_length(part, hg):
+    from . import rules
+    k = rules.k_factor(dict(part, r=float(hg["ri"])))
+    return float(hg["wrap"]) * (float(hg["ri"]) + k * float(part["t"]))
+
+
+def edge_points(part, pan, i, a, b, flat=True):
+    """Every extra point on base edge ``i`` (from ``a`` to ``b``): tabs, notches, hinge
+    knuckles (their whole developed length when ``flat``, the straight run in 3D) and the
+    hinge's reliefs, in order along the edge."""
+    if pan.id != 0:
+        return []
+    e = (b - a) / np.linalg.norm(b - a); o = np.array([e[1], -e[0]])
+    groups = []
+    tp = tab_points(part, pan, i, a, b)
+    for k in range(0, len(tp), 4):
+        groups.append(tp[k:k + 4])
+    for h in part.get("holes", []):
+        if h.get("notch") and int(h.get("panel", 0)) == 0:
+            cut = notch_cut(part, h)
+            if cut is not None and cut[0] == i:
+                groups.append(cut[1])
+    for hg in part.get("hinges", []):
+        if hg["edge"] != i:
+            continue
+        run = float(hg["run"])
+        ln = run + (curl_length(part, hg) if flat else 0.0)
+        for s0, s1 in hg["own"]:
+            if ln > 1e-9:
+                groups.append([a + e * s0, a + e * s0 + o * ln, a + e * s1 + o * ln, a + e * s1])
+        dep = float(hg["relief"])
+        if dep > 1e-9:
+            for s0, s1 in hg["other"]:
+                groups.append([a + e * s0, a + e * s0 - o * dep, a + e * s1 - o * dep, a + e * s1])
+    groups = [g for g in groups if g]
+    groups.sort(key=lambda g: float((np.asarray(g[0]) - a) @ e))
+    out = []
+    for q in (np.asarray(q, float) for g in groups for q in g):
+        if (out and np.linalg.norm(q - out[-1]) < 1e-10) or np.linalg.norm(q - a) < 1e-10 \
+                or np.linalg.norm(q - b) < 1e-10:
+            continue
+        out.append(q)
+    return out
+
+
+def hinge_plan(part_a, part_b, d=0.003, k=0.01, gap=0.0005, clear=0.0002, side=1.0, wrap=1.5 * math.pi):
+    """A hinge between two plates lying edge to edge in one plane: knuckles rolled round a
+    pin of Ø ``d``, ``k`` long, ``gap`` between them, alternately from each plate.
+
+    Returns ``(new_a, new_b, info)`` with ``info["tubes"]`` (each knuckle's axis ends and
+    radii, for previews); raises ValueError("hinge_none")."""
+    from . import model as M
+    if part_a.get("kind") != "folded" or part_b.get("kind") != "folded":
+        raise ValueError("hinge_kind")
+    pa, _ = M.panels(part_a); pb, _ = M.panels(part_b)
+    A0, B0 = pa[0], pb[0]
+    t = float(part_a["t"])
+    ri = d / 2.0; rm = ri + t / 2.0
+    need = math.sqrt(max((ri + t + clear) ** 2 - ri ** 2, 0.0))   # the other's knuckle clears here
+    best = None
+    if abs(abs(float(A0.N @ B0.N)) - 1.0) > 1e-6 or abs(float((B0.O - A0.O) @ A0.N)) > 1e-4:
+        raise ValueError("hinge_none")
+    for i in M.free_edges(part_a, 0):
+        a2, b2 = A0.edge(i)
+        Aa, Ab = A0.world(a2), A0.world(b2)
+        e = (Ab - Aa) / np.linalg.norm(Ab - Aa); oa = np.cross(e, A0.N)
+        for j in M.free_edges(part_b, 0):
+            c2, d2 = B0.edge(j)
+            Ba, Bb = B0.world(c2), B0.world(d2)
+            eb = (Bb - Ba) / np.linalg.norm(Bb - Ba); ob = np.cross(eb, B0.N)
+            if abs(float(e @ eb)) < 0.9999 or float(oa @ ob) > -0.9999:
+                continue
+            g0 = float((Ba - Aa) @ oa)
+            if g0 < -1e-6 or g0 > 4 * (ri + t) + 0.01 or abs(float((Bb - Aa) @ oa) - g0) > 1e-5:
+                continue
+            sa = sorted([0.0, float((Ab - Aa) @ e)]); sb = sorted([float((Ba - Aa) @ e), float((Bb - Aa) @ e)])
+            lo, hi = max(sa[0], sb[0]), min(sa[1], sb[1])
+            if hi - lo < 2 * k:
+                continue
+            if best is None or hi - lo > best[0]:
+                best = (hi - lo, i, j, lo, hi, g0, Aa, e, oa, Ba, Bb, eb)
+    if best is None:
+        raise ValueError("hinge_none")
+    L, i, j, lo, hi, g0, Aa, e, oa, Ba, Bb, eb = best
+    n = int((L + gap) // (k + gap))
+    if n % 2 == 0:
+        n -= 1
+    if n < 3:
+        raise ValueError("hinge_short")
+    total = n * k + (n - 1) * gap
+    start = lo + (L - total) / 2
+    segs = [(start + m * (k + gap), start + m * (k + gap) + k) for m in range(n)]
+    run = g0 / 2.0
+    relief = max(0.0, need - run)
+    # edge parameters on each plate (A measures from its edge start, B from its own)
+    def on_b(s):                                   # A's edge parameter → B's
+        q = Aa + e * s
+        return float((q - Ba) @ eb)
+    a_own = [sg for m, sg in enumerate(segs) if m % 2 == 0]
+    b_own = [sg for m, sg in enumerate(segs) if m % 2 == 1]
+    widen = lambda sg: (sg[0] - gap, sg[1] + gap)                        # noqa: E731
+    na = copy.deepcopy(part_a); nb = copy.deepcopy(part_b)
+    na.setdefault("uid", new_uid()); nb.setdefault("uid", new_uid())
+    common = {"ri": ri, "run": run, "relief": relief, "wrap": wrap, "side": float(side), "d": d}
+    na["hinges"] = [h for h in na.get("hinges", []) if h["edge"] != i] + [dict(
+        common, edge=i, own=[list(sg) for sg in a_own], other=[list(widen(sg)) for sg in b_own], partner=nb["uid"])]
+    tob = lambda sg: sorted([on_b(sg[0]), on_b(sg[1])])                  # noqa: E731
+    flip = 1.0 if float(A0.N @ B0.N) > 0 else -1.0
+    nb["hinges"] = [h for h in nb.get("hinges", []) if h["edge"] != j] + [dict(
+        common, side=float(side) * flip, edge=j, own=[tob(sg) for sg in b_own], other=[tob(widen(sg)) for sg in a_own], partner=na["uid"])]
+    return na, nb, {"count": n, "length": L, "relief": relief}
+
+
+def hinge_solids(part):
+    """The knuckles rolled round their pin, as closed solids: ``(verts, faces)``."""
+    from . import model as M
+    if not part.get("hinges"):
+        return np.zeros((0, 3)), []
+    pans, _b = M.panels(part)
+    P0 = pans[0]
+    t = float(part["t"])
+    V = []; F = []
+    for hg in part["hinges"]:
+        a2, b2 = P0.edge(hg["edge"])
+        A = P0.world(a2); B = P0.world(b2)
+        e = (B - A) / np.linalg.norm(B - A); o = np.cross(e, P0.N); n = P0.N * float(hg["side"])
+        ri = float(hg["ri"]); rm = ri + t / 2.0; run = float(hg["run"]); wrap = float(hg["wrap"])
+        axis = A + o * run + n * rm
+        steps = max(8, int(wrap / (math.pi / 12)))
+        th = np.linspace(0.0, wrap, steps + 1)
+        for s0, s1 in hg["own"]:
+            base = len(V)
+            for z in (s0, s1):
+                for tt in th:
+                    dirv = -n * math.cos(tt) + o * math.sin(tt)
+                    for r in (rm - t / 2, rm + t / 2):
+                        V.append(axis + e * z + dirv * r)
+            m = len(th)
+            idx = lambda zi, k, ri_: base + zi * 2 * m + 2 * k + ri_                     # noqa: E731
+            fs = []
+            for k in range(m - 1):
+                fs.append([idx(0, k, 0), idx(0, k + 1, 0), idx(1, k + 1, 0), idx(1, k, 0)])   # inner
+                fs.append([idx(0, k, 1), idx(1, k, 1), idx(1, k + 1, 1), idx(0, k + 1, 1)])   # outer
+                fs.append([idx(0, k, 0), idx(0, k, 1), idx(0, k + 1, 1), idx(0, k + 1, 0)])   # side z0
+                fs.append([idx(1, k, 0), idx(1, k + 1, 0), idx(1, k + 1, 1), idx(1, k, 1)])   # side z1
+            fs.append([idx(0, 0, 0), idx(1, 0, 0), idx(1, 0, 1), idx(0, 0, 1)])
+            fs.append([idx(0, m - 1, 0), idx(0, m - 1, 1), idx(1, m - 1, 1), idx(1, m - 1, 0)])
+            VV = np.asarray(V)
+            vol = 0.0
+            for fc in fs:
+                for q in range(1, len(fc) - 1):
+                    vol += float(np.dot(VV[fc[0]], np.cross(VV[fc[q]], VV[fc[q + 1]])))
+            F += [fc[::-1] for fc in fs] if vol < 0 else fs
+    return np.asarray(V, float), F
+
+
+def hinge_tubes(part):
+    """Each knuckle for a preview: ``(axis start, axis end, outer radius)``."""
+    from . import model as M
+    out = []
+    if not part.get("hinges"):
+        return out
+    pans, _b = M.panels(part); P0 = pans[0]; t = float(part["t"])
+    for hg in part["hinges"]:
+        a2, b2 = P0.edge(hg["edge"])
+        A = P0.world(a2); B = P0.world(b2)
+        e = (B - A) / np.linalg.norm(B - A); o = np.cross(e, P0.N); n = P0.N * float(hg["side"])
+        rm = float(hg["ri"]) + t / 2
+        axis = A + o * float(hg["run"]) + n * rm
+        for s0, s1 in hg["own"]:
+            out.append((axis + e * s0, axis + e * s1, float(hg["ri"]) + t, e, n, o))
+    return out
 

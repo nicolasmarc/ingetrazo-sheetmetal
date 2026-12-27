@@ -233,3 +233,39 @@ def test_loft_holes_survive_a_rigid_move():
     d0 = [np.linalg.norm(c0[i] - c0[j]) for i in range(3) for j in range(i)]
     d1 = [np.linalg.norm(c1[i] - c1[j]) for i in range(3) for j in range(i)]
     assert d0 == pytest.approx(d1, abs=1e-9)
+
+
+def test_tabs_at_the_partners_edge_become_notches():
+    # a plate butting on the foot of a standing plate (the case of tenons_et_mortaises.igz)
+    a = M.rectangle(0.3, 0.2, t=0.002, origin=(0.0063, 0, -0.0013))
+    b = M.new_plate((0.3073, 0, -0.0023), (0, 0, 1), (0, 1, 0), [(0, 0), (0.3, 0), (0.3, 0.2), (0, 0.2)], t=0.002)
+    na, nb, info = FT.tab_joint(a, b, 2)
+    assert info["count"] == 2 and all(h.get("notch") for h in nb["holes"])
+    assert _closed(*M.solid(na)) and _closed(*M.solid(nb))
+    d = dxf.flat_drawing(nb)
+    assert len(d["outline"]) == 1 and not d["hole"] and len(d["outline"][0]) == 4 + 2 * 4
+    cut = M.flat_report(b)["area"] - M.flat_report(nb)["area"]
+    tabs = M.flat_report(na)["area"] - M.flat_report(a)["area"]
+    assert cut > tabs > 0                                      # the notches have the clearance
+
+
+def test_hinge_between_two_plates():
+    p1 = M.rectangle(0.2, 0.1, t=0.002)
+    p2 = M.rectangle(0.2, 0.1, t=0.002, origin=(0, 0.101, 0))
+    h1, h2, info = FT.hinge_plan(p1, p2, d=0.003, k=0.01, gap=0.0005)
+    assert info["count"] % 2 == 1 and info["count"] >= 3
+    n1 = sum(len(h["own"]) for h in h1["hinges"]); n2 = sum(len(h["own"]) for h in h2["hinges"])
+    assert n1 == n2 + 1
+    for q in (h1, h2):
+        assert _closed(*M.solid(q)) and _closed(*M.solid(dict(q, flat=True)))
+    # same axis; the knuckles take turns along it
+    t1, t2 = FT.hinge_tubes(h1), FT.hinge_tubes(h2)
+    assert np.allclose(t1[0][0][1:], t2[0][0][1:])
+    spans = sorted([tuple(sorted((a[0][0], a[1][0]))) for a in t1 + t2])
+    assert all(spans[k][1] <= spans[k + 1][0] + 1e-12 for k in range(len(spans) - 1))
+    # the flat knuckle is the run plus the rolled length
+    hg = h1["hinges"][0]
+    flat_w = M.flat_report(h1)["size"][1]
+    assert flat_w == pytest.approx(0.1 + hg["run"] + FT.curl_length(h1, hg), rel=1e-6)
+    with pytest.raises(ValueError):
+        FT.hinge_plan(p1, M.rectangle(0.2, 0.1, origin=(0, 0.3, 0.05)))

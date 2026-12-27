@@ -87,10 +87,10 @@ FR = {
     "Starting values: set them to your press brake and tools.":
         "Valeurs de départ : règle-les selon ta presse plieuse et tes outils.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange; hold Shift to fold every free edge of that face at once. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flèche jaune : tirer ou pousser un côté (sur le côté d'un bord : plus étroit ou plus long). "
-        "Flèches bleues : plier un bord. Arc orange : angle de pliage. Carré vert : échelle. Carré "
+        "Flèches bleues : plier un bord ; Maj enfoncée : tous les côtés libres de la face d'un coup. Arc orange : angle de pliage. Carré vert : échelle. Carré "
         "violet dans un angle : clic pour le fermer (dans un sens, dans l'autre, ouvert). Après un "
         "glisser, tape une valeur. Suppr sur un arc : enlever ce bord.",
     "Sheet {t}": "Tôle {t}",
@@ -220,7 +220,7 @@ FR = {
     'Slot width': 'Largeur de lumière',
     'Stiffening ribs pressed across the bend. The flat pattern keeps the plain bend and marks each rib (RIB layer): the rib stretches the metal a little, so it is not exactly developable.': "Nervures de raidissage embouties en travers du pli. Le développé garde le pli simple et repère chaque nervure (calque RIB) : la nervure étire un peu le métal, elle n'est donc pas exactement développable.",
     'Tab width': 'Largeur des tenons',
-    'Tabs and slots between the 2 selected parts': 'Tenons et mortaises entre les 2 pièces sélectionnées',
+    'Tabs and slots: preview, then click to apply': 'Tenons et mortaises : aperçu, puis clic pour appliquer',
     'Tabs no longer sit in their slots: run Tabs and slots again.': 'Les tenons ne tombent plus dans leurs mortaises : relance Tenons et mortaises.',
     'Tabs per edge': 'Tenons par arête',
     'The edges of one part that rest on a face of the other get tabs, the face gets the slots. A gusset and its folded part, two plates of a welded box...': "Les arêtes d'une pièce qui reposent sur une face de l'autre reçoivent des tenons, la face reçoit les mortaises. Un gousset et sa pièce pliée, deux plaques d'un caisson soudé...",
@@ -249,6 +249,19 @@ FR = {
     'pitch {p}': 'entraxe {p}',
     '{n} gussets · leg {l}': '{n} goussets · côté {l}',
     'Ø {d}': 'Ø {d}',
+    "A slot would cut the edge of a bent face: move the parts so the tabs land on a flat face, or on the base plate's edge.": "Une mortaise couperait le bord d'un pli : place les pièces pour que les tenons tombent sur une face plane, ou sur le bord de la tôle de base.",
+    'Clearance round the knuckles': 'Jeu autour des charnons',
+    'Gap between knuckles': 'Jeu entre charnons',
+    'Hinge between the 2 selected plates': 'Charnière entre les 2 plaques sélectionnées',
+    'Knuckle length': 'Longueur des charnons',
+    'No two edges lie side by side in one plane: put the plates edge to edge (a small gap is fine).': 'Aucune arête côte à côte dans un même plan : mets les plaques bord à bord (un petit jeu est possible).',
+    'Pin Ø': 'Ø de la broche',
+    'Preview: click in the model to apply, Esc to cancel.': 'Aperçu : clic dans le modèle pour appliquer, Échap pour annuler.',
+    'Roll on the other side': "Rouler de l'autre côté",
+    'The common edge is too short for three knuckles.': "L'arête commune est trop courte pour trois charnons.",
+    "Two plates edge to edge in one plane: their edges get knuckles, rolled round the pin, one plate after the other; each plate is cut back where the other's knuckles turn. The flat pattern has the knuckles unrolled. Preview first, click to apply.": "Deux plaques bord à bord dans un même plan : leurs bords reçoivent des charnons roulés autour de la broche, une plaque après l'autre ; chaque plaque est dégagée là où tournent les charnons de l'autre. Le développé montre les charnons déroulés. Aperçu d'abord, clic pour appliquer.",
+    '{n} knuckles': '{n} charnons',
+    '{n} knuckles · pin Ø {d} · length {k}': '{n} charnons · broche Ø {d} · longueur {k}',
 }
 
 ES = {
@@ -295,10 +308,10 @@ ES = {
     "Starting values: set them to your press brake and tools.":
         "Valores iniciales: ajústalos a tu plegadora y tus herramientas.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange; hold Shift to fold every free edge of that face at once. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flecha amarilla: tirar o empujar un lado (en el lado de una pestaña: más estrecha o más "
-        "larga). Flechas azules: doblar una pestaña. Arco naranja: ángulo de doblez. Cuadrado verde: "
+        "larga). Flechas azules: doblar una pestaña; con Mayús: todos los lados libres de la cara a la vez. Arco naranja: ángulo de doblez. Cuadrado verde: "
         "escala. Cuadrado violeta en una esquina: clic para cerrarla (en un sentido, en el otro, "
         "abierta). Tras arrastrar, escribe un valor. Supr sobre un arco: quitar esa pestaña.",
     "Sheet {t}": "Chapa {t}",
@@ -428,7 +441,7 @@ ES = {
     'Slot width': 'Ancho de ranura',
     'Stiffening ribs pressed across the bend. The flat pattern keeps the plain bend and marks each rib (RIB layer): the rib stretches the metal a little, so it is not exactly developable.': 'Nervios de refuerzo embutidos a través del doblez. El desarrollo conserva el doblez simple y marca cada nervio (capa RIB): el nervio estira un poco el metal, así que no es exactamente desarrollable.',
     'Tab width': 'Ancho de las lengüetas',
-    'Tabs and slots between the 2 selected parts': 'Lengüetas y ranuras entre las 2 piezas seleccionadas',
+    'Tabs and slots: preview, then click to apply': 'Lengüetas y ranuras: vista previa, luego clic para aplicar',
     'Tabs no longer sit in their slots: run Tabs and slots again.': 'Las lengüetas ya no entran en sus ranuras: vuelve a lanzar Lengüetas y ranuras.',
     'Tabs per edge': 'Lengüetas por arista',
     'The edges of one part that rest on a face of the other get tabs, the face gets the slots. A gusset and its folded part, two plates of a welded box...': 'Las aristas de una pieza que apoyan en una cara de la otra reciben lengüetas, la cara recibe las ranuras. Una cartela y su pieza plegada, dos placas de un cajón soldado...',
@@ -457,6 +470,19 @@ ES = {
     'pitch {p}': 'paso {p}',
     '{n} gussets · leg {l}': '{n} cartelas · lado {l}',
     'Ø {d}': 'Ø {d}',
+    "A slot would cut the edge of a bent face: move the parts so the tabs land on a flat face, or on the base plate's edge.": 'Una ranura cortaría el borde de un doblez: coloca las piezas para que las lengüetas caigan en una cara plana o en el borde de la chapa base.',
+    'Clearance round the knuckles': 'Holgura alrededor de los nudillos',
+    'Gap between knuckles': 'Holgura entre nudillos',
+    'Hinge between the 2 selected plates': 'Bisagra entre las 2 placas seleccionadas',
+    'Knuckle length': 'Largo de los nudillos',
+    'No two edges lie side by side in one plane: put the plates edge to edge (a small gap is fine).': 'Ninguna arista lado a lado en un mismo plano: pon las placas borde con borde (se admite una pequeña holgura).',
+    'Pin Ø': 'Ø del pasador',
+    'Preview: click in the model to apply, Esc to cancel.': 'Vista previa: clic en el modelo para aplicar, Esc para cancelar.',
+    'Roll on the other side': 'Enrollar del otro lado',
+    'The common edge is too short for three knuckles.': 'La arista común es demasiado corta para tres nudillos.',
+    "Two plates edge to edge in one plane: their edges get knuckles, rolled round the pin, one plate after the other; each plate is cut back where the other's knuckles turn. The flat pattern has the knuckles unrolled. Preview first, click to apply.": 'Dos placas borde con borde en un mismo plano: sus bordes reciben nudillos enrollados alrededor del pasador, una placa tras otra; cada placa se recorta donde giran los nudillos de la otra. El desarrollo muestra los nudillos desenrollados. Vista previa primero, clic para aplicar.',
+    '{n} knuckles': '{n} nudillos',
+    '{n} knuckles · pin Ø {d} · length {k}': '{n} nudillos · pasador Ø {d} · largo {k}',
 }
 
 TABLES = {"fr": FR, "es": ES}

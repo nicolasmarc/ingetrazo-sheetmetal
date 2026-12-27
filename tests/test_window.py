@@ -532,3 +532,51 @@ def test_faces_with_holes_become_a_sheet_with_its_holes(win):
     assert r["area"] == pytest.approx(0.3 * 0.1 + 0.1 * 0.1 + 0.2 * 0.05 - hole_area, rel=1e-5)   # L-shaped face kept
     from sheetmetal import dxf
     assert len(dxf.flat_drawing(part)["hole"]) == 1
+
+
+def test_tab_and_hinge_previews_then_click_and_shift_folds_all(win):
+    app, w = win
+    from PySide6.QtCore import QPointF
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    # tabs: preview first, nothing changes until the click
+    pass
+    vp.scene.groups.clear()
+    ga = ui.new_group(ui.M.rectangle(0.3, 0.2, t=0.002, origin=(0.0063, 0, -0.0013)), "A")
+    gb = ui.new_group(ui.M.new_plate((0.3073, 0, -0.0023), (0, 0, 1), (0, 1, 0),
+                                     [(0, 0), (0.3, 0), (0.3, 0.2), (0, 0.2)], t=0.002), "B")
+    vp.scene.groups += [ga, gb]; vp.scene.version += 1
+    vp.scene.selection.add(ga); vp.scene.selection.add(gb)
+    panel.arm("tabs")
+    assert tool.mode == "tabs" and tool.ghost and len(tool.ghost["lines"]) == 4
+    assert not ui.part_of(ga).get("tabs")
+    vp.repaint(); _pump(app, 0.05)
+    panel.tn_.setValue(3); _pump(app, 0.05)                          # the preview follows the fields
+    assert len(tool.ghost["lines"]) == 6
+    w._on_zoom_extents(); _pump(app, 0.1)
+    _click_at(app, vp, (vp.width() / 2, vp.height() / 2))
+    assert tool.mode is None and len(ui.part_of(ga)["tabs"]) == 3
+    assert all(h.get("notch") for h in ui.part_of(gb)["holes"])
+    # hinge between two plates edge to edge
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g1 = ui.new_group(ui.M.rectangle(0.2, 0.1, t=0.002), "P1")
+    g2 = ui.new_group(ui.M.rectangle(0.2, 0.1, t=0.002, origin=(0, 0.101, 0)), "P2")
+    vp.scene.groups += [g1, g2]; vp.scene.version += 1
+    vp.scene.selection.add(g1); vp.scene.selection.add(g2)
+    panel.arm("hinge")
+    assert tool.mode == "hinge" and tool.ghost["lines"]
+    vp.repaint(); _pump(app, 0.05)
+    assert panel.pick(np.zeros(3), np.array([0, 0, -1.0])) is not None
+    assert ui.part_of(g1).get("hinges") and ui.part_of(g2).get("hinges")
+    # one undo takes the hinge off both
+    vp.history.undo(); _pump(app, 0.05)
+    assert not ui.part_of(g1).get("hinges") and not ui.part_of(g2).get("hinges")
+    # Shift on a fold arrow: every free edge at once
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    part = ui.part_of(g)
+    h = [x for x in tool.handles(g) if x["kind"] == "fold" and x["pid"] == 0][0]
+    p, L, _why = tool.apply(part, dict(h, all=True), 0.04)
+    assert len(p["flanges"]) == 4 and all(f["length"] == pytest.approx(0.04) for f in p["flanges"])
+    p1, _L, _w = tool.apply(part, h, 0.04)
+    assert len(p1["flanges"]) == 1
