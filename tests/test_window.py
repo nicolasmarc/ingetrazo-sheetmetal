@@ -831,3 +831,50 @@ def test_typed_dimension_row_ends(win):
     _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
     xs = sorted(h["c"][0] for h in ui.part_of(g)["holes"])
     assert len(xs) == 3 and xs[0] == pytest.approx(0.03)
+
+
+def _type_len(app, vp, ui, metres):
+    from PySide6.QtCore import Qt
+    for ch in f"{ui.to_number(metres, ui.doc_unit()):g}":
+        _key(app, vp, Qt.Key_0 + int(ch) if ch.isdigit() else Qt.Key_Period, ch)
+
+
+def test_typed_dimensions_on_a_loft_and_along_a_bend(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_loft(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    part = ui.part_of(g); fac = ui.LO.facets(part)
+    k = max(range(len(fac)), key=lambda k: np.linalg.norm(np.cross(fac[k][0][1] - fac[k][0][0],
+                                                                   fac[k][0][2] - fac[k][0][0])))
+    T3 = fac[k][0]; c = T3.mean(0); nn = np.cross(T3[1] - T3[0], T3[2] - T3[0]); nn /= np.linalg.norm(nn)
+    panel.hshape.setCurrentIndex(0); panel.hd.set_metres(0.01); panel.hn.setValue(1)
+    panel.arm("hole")
+    tool.last_ray = (c + nn * 2.0, -nn)
+    tool.ghost = panel.ghost(*tool.last_ray)
+    assert len(tool.ghost["dims"]) == 4
+    _key(app, vp, Qt.Key_Tab); _key(app, vp, Qt.Key_Tab)                # ↓ from the bottom
+    _type_len(app, vp, ui, 0.06); _key(app, vp, Qt.Key_Return)
+    assert tool.ghost["dims"][2] == pytest.approx(0.06, abs=1e-5)
+    _key(app, vp, Qt.Key_Return)
+    h = ui.part_of(g)["holes"][0]
+    tau, mu = ui.LO.sheet_coords(ui.part_of(g), h["p3"])
+    assert ui.LO.sheet_dims(ui.part_of(g), tau, mu)[2] == pytest.approx(0.06, abs=1e-3)
+    # gussets: ← from the start of the bend
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    p2, fid = ui.M.add_flange(ui.part_of(pg), 0, 0, math.pi / 2, 0.06)
+    tool.commit(pg, p2); _pump(app, 0.05)
+    pans, _b = ui.M.panels(ui.part_of(pg)); fl = pans[fid]
+    pnt = fl.world(np.array([0.1, 0.03]))
+    panel.gn.setValue(1); panel.gleg.set_metres(0.0)
+    panel.arm("gusset")
+    tool.last_ray = (pnt + fl.N * 2.0, -fl.N)
+    tool.ghost = panel.ghost(*tool.last_ray)
+    assert len(tool.ghost["dims"]) == 2
+    _type_len(app, vp, ui, 0.045); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    gs = [x for x in vp.scene.groups if ui.part_of(x).get("role") == "gusset"]
+    A, B = ui.FT.bend_span(ui.part_of(pg), fid); e = (B - A) / np.linalg.norm(B - A)
+    assert len(gs) == 1 and float((np.asarray(ui.part_of(gs[0])["base"]["origin"]) - A) @ e) == pytest.approx(0.045)

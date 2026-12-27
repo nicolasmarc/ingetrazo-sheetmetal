@@ -466,9 +466,10 @@ def gusset_profile(part, fid, leg_a, leg_b, clear=None):
     return [P + c * da, P + leg_a * da, P + leg_b * db, P + c * db]
 
 
-def gussets(part, fid, count=1, legs=None, t=None, name_part=None):
+def gussets(part, fid, count=1, legs=None, t=None, name_part=None, at=None):
     """Welded gusset plates in the corner of flange ``fid``'s bend: a list of plate parts
-    (``kind`` folded, no flange, ``role`` gusset), evenly spread along the bend."""
+    (``kind`` folded, no flange, ``role`` gusset), evenly spread along the bend, or at the
+    distances ``at`` from the bend's start."""
     from . import model as M
     from . import rules
     pans, bends = M.panels(part)
@@ -484,9 +485,8 @@ def gussets(part, fid, count=1, legs=None, t=None, name_part=None):
     out = []
     count = max(1, int(count))
     margin = min(span / 2, max(tg, 0.0))
-    for i in range(count):
-        at = (i + 0.5) / count
-        z = margin + at * (span - 2 * margin) if count > 1 else span / 2
+    zs = list(at) if at is not None else bend_spread(span, count, margin)
+    for z in zs:
         O = A + e * z
         u = d3; v = s * n3
         poly = [(float(q[0]), float(q[1])) for q in prof]
@@ -503,15 +503,36 @@ def gussets(part, fid, count=1, legs=None, t=None, name_part=None):
 
 
 # --------------------------------------------------------------------------- pressed rib
-def add_ribs(part, fid, count=1, w=None, h=None) -> dict:
-    """Pressed ribs across flange ``fid``'s bend (stiffening darts)."""
+def bend_spread(span, count, margin=0.0):
+    """Where ``count`` features sit along a bend ``span`` long when spread evenly."""
+    count = max(1, int(count))
+    if count == 1:
+        return [span / 2]
+    return [margin + (i + 0.5) / count * (span - 2 * margin) for i in range(count)]
+
+
+def bend_span(part, fid):
+    """The bend line of flange ``fid`` on its parent: ``(start, end)`` in 3D."""
+    from . import model as M
+    pans, bends = M.panels(part)
+    bd = bends[fid]; par = pans[bd["parent"]]
+    return par.world(bd["a1"]), par.world(bd["b1"])
+
+
+def add_ribs(part, fid, count=1, w=None, h=None, at=None) -> dict:
+    """Pressed ribs across flange ``fid``'s bend (stiffening darts), evenly spread or at
+    the distances ``at`` from the bend's start."""
     from . import model as M
     p = copy.deepcopy(part)
     f = M.flange_by_id(p, fid)
     t = float(p["t"]); r = float(p["r"])
     w = float(w if w is not None else max(6 * t, 0.008))
     h = float(h if h is not None else r + 3 * t)
-    f["ribs"] = [{"at": (i + 0.5) / count, "w": w, "h": h} for i in range(int(count))]
+    if at is None:
+        f["ribs"] = [{"at": (i + 0.5) / count, "w": w, "h": h} for i in range(int(count))]
+    else:
+        A, B = bend_span(part, fid); span = float(np.linalg.norm(B - A))
+        f["ribs"] = [{"at": float(z) / span, "w": w, "h": h} for z in at]
     return p
 
 

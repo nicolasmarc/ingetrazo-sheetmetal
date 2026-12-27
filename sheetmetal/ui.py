@@ -794,7 +794,7 @@ class Tool:
         self.vp.update()
         return True
 
-    DIM_MODES = ("hole", "form")
+    DIM_MODES = ("hole", "form", "gusset", "rib")
 
     def end_dims(self):
         self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
@@ -821,7 +821,8 @@ class Tool:
         if k in (Qt.Key_Tab, Qt.Key_Backtab):
             if d["frozen"] is None:
                 d["frozen"] = getattr(self, "last_ray", None)
-            d["target"] = (d["target"] + (3 if k == Qt.Key_Backtab else 1)) % 4
+            nd = len(self.ghost["dims"])
+            d["target"] = (d["target"] + (nd - 1 if k == Qt.Key_Backtab else 1)) % nd
             d["buf"] = ""
             self.vp.update(); return True
         if txt and (txt.isdigit() or txt in ".,-"):
@@ -840,7 +841,7 @@ class Tool:
                 axis = 0 if d["target"] < 2 else 1
                 d["locks"][axis] = ("lo" if d["target"] % 2 == 0 else "hi", v)
                 d["buf"] = ""
-                d["target"] = (d["target"] + 2) % 4         # on to the other direction
+                d["target"] = (d["target"] + 2) % len(self.ghost["dims"])   # on to the other direction
                 self.refresh_ghost()
                 return True
             if d["frozen"] is not None or d["locks"]:
@@ -2391,7 +2392,8 @@ def make_panel(app):
                     self._say(T("Click on a flange (not on the base plate)."))
                     return None
                 g, part, h = hit
-                return self.add_gussets(g, part, h[1]) if mode == "gusset" else self.add_ribs(g, part, h[1])
+                at = self._bend_places(part, h, mode)[0]
+                return self.add_gussets(g, part, h[1], at) if mode == "gusset" else self.add_ribs(g, part, h[1], at)
             return None
 
         def _hole_list(self):
@@ -2456,7 +2458,13 @@ def make_panel(app):
                 return out
             pt = np.asarray(h[2], float)
             if part["kind"] == "loft":
-                T3 = LO.facets(part)[h[1]][0]
+                fr = LO._ruling_frame(part)
+                tau, mu = LO.sheet_coords(part, pt, fr)
+                half = (max(self.hn.value(), 1) - 1) * self.hp.metres() / 2
+                tau, mu, dist = LO.place_on_sheet(part, tau, mu, self.tool.dims["locks"], half, self.SNAP, fr)
+                pt, fi = LO.sheet_point(part, tau, mu, fr)
+                out["dims"] = dist
+                T3 = LO.facets(part)[fi][0]
                 n = np.cross(T3[1] - T3[0], T3[2] - T3[0]); n = n / max(np.linalg.norm(n), 1e-18)
                 ax = np.cross(n, T3[1] - T3[0]); ax = ax / max(np.linalg.norm(ax), 1e-18)
                 holes = []
@@ -2703,10 +2711,11 @@ def make_panel(app):
             if h[1] == 0:
                 return {"lines": [], "ok": False, "text": T("Click on a flange (not on the base plate).")}
             fid = h[1]
+            at, bdims = self._bend_places(part, h, mode)
             if mode == "gusset":
                 legs = (self.gleg.metres(), self.gleg.metres()) if self.gleg.metres() > 0 else None
                 try:
-                    plates = FT.gussets(part, fid, self.gn.value(), legs, self.gt.metres() or None)
+                    plates = FT.gussets(part, fid, self.gn.value(), legs, self.gt.metres() or None, at=at)
                 except ValueError:
                     return {"lines": [], "ok": False, "text": T("Gussets need a bend between 20° and 160°.")}
                 lines = []
@@ -2715,15 +2724,15 @@ def make_panel(app):
                     lines.append([o + q[0] * u + q[1] * v for q in b["poly"]])
                 L = M.flange_by_id(part, fid)["length"]
                 leg = legs[0] if legs else 0.7 * L
-                return {"lines": lines, "ok": True,
+                return {"lines": lines, "ok": True, "dims": bdims,
                         "text": T("{n} gussets · leg {l}", n=len(plates), l=fmt_len(leg))}
             if mode == "rib":
                 n = self.rn.value()
                 if n == 0:
                     return {"lines": [], "ok": True, "text": T("0 takes the ribs off the flange you click.")}
-                q = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None)
+                q = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None, at=at)
                 V, F = FT.rib_solids(q)
-                return {"lines": [[V[i] for i in f] for f in F], "ok": True,
+                return {"lines": [[V[i] for i in f] for f in F], "ok": True, "dims": bdims,
                         "text": T("{n} pressed ribs", n=n)}
             return None
 
@@ -2740,13 +2749,32 @@ def make_panel(app):
                 self._say(T("A part made from faces has its holes cut in: use Undo."))
             self.refresh()
 
-        def add_gussets(self, g, part, fid):
+        def _bend_places(self, part, h, mode):
+            """Where gussets or ribs go along the bend of the flange under the cursor: the
+            distances from the bend's start, and the dimensions (← from the start to the first,
+            → from the last to the end). The row follows the cursor along the bend, snaps to
+            the middle or to round distances, or goes where the typed dimension says."""
+            fid = h[1]
+            A, B = FT.bend_span(part, fid)
+            span = float(np.linalg.norm(B - A)); e = (B - A) / max(span, 1e-18)
+            pans, _b = M.panels(part)
+            z = float((pans[fid].world(np.asarray(h[2], float)) - A) @ e)
+            n = max(1, self.gn.value() if mode == "gusset" else self.rn.value())
+            margin = min(span / 2, float(part["t"])) if mode == "gusset" else 0.0
+            pitch = (span - 2 * margin) / n if n > 1 else 0.0
+            c, dist = self._snap_row([(0.0, 0.0), (span, 0.0), (span, 1.0), (0.0, 1.0)],
+                                     (z, 0.5), (1.0, 0.0), n, pitch)
+            c0 = min(max(float(c[0]), 0.0), span)
+            at = [c0 + (i - (n - 1) / 2) * pitch for i in range(n)]
+            return at, (dist[0], dist[1])
+
+        def add_gussets(self, g, part, fid, at=None):
             legs = None
             if self.gleg.metres() > 0:
                 legs = (self.gleg.metres(), self.gleg.metres())
             t = self.gt.metres() or None
             try:
-                plates = FT.gussets(part, fid, self.gn.value(), legs, t)
+                plates = FT.gussets(part, fid, self.gn.value(), legs, t, at=at)
             except ValueError:
                 self._say(T("Gussets need a bend between 20° and 160°."))
                 return None
@@ -2772,12 +2800,12 @@ def make_panel(app):
             self.refresh()
             return groups
 
-        def add_ribs(self, g, part, fid):
+        def add_ribs(self, g, part, fid, at=None):
             n = self.rn.value()
             if n == 0:
                 p = copy.deepcopy(part); M.flange_by_id(p, fid).pop("ribs", None)
             else:
-                p = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None)
+                p = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None, at=at)
             self.tool.commit(g, p)
             self.refresh()
             return g

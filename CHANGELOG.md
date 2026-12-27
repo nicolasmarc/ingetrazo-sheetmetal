@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.13
+
+- FR : cotes saisissables aussi pour les perçages sur un lissage (← → mesurées le long du développé depuis le joint, ↓ ↑ le long de la génératrice depuis le bas et le haut) et pour les goussets et nervures (← → le long du pli, depuis ses extrémités jusqu'au premier et au dernier). Les goussets et nervures suivent maintenant le curseur le long du pli au lieu d'être toujours centrés.
+- EN: typed dimensions also for holes on a loft (← → along the flat pattern from the seam, ↓ ↑ up the ruling from the bottom and the top) and for gussets and ribs (← → along the bend, from its ends to the first and last one). Gussets and ribs now follow the cursor along the bend instead of always being centred.
+
 ## 0.3.12
 
 - FR : cotes de placement saisissables pour les perçages, lumières, ouïes et emboutis (tôle pliée et tôle faite de faces) : pendant l'aperçu, taper une valeur (unité du document), Tab pour passer d'une cote à l'autre (← → ↓ ↑), Entrée pour la fixer, Entrée encore pour poser ; on peut aussi cliquer une cote dans l'étiquette. L'aperçu se fige dès la saisie ; Échap annule la saisie. Les cotes d'une rangée vont au centre de l'élément le plus proche du bord.

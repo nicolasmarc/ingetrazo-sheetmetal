@@ -356,3 +356,30 @@ def test_mitred_lips_follow_the_corner_bisector():
     # all the material of the lips is kept but the corner triangles
     flat_m = M.flat_report(q)["area"]; flat_b = M.flat_report(M.fold_all(p, wall, 2, s * math.pi / 2, 0.03, "butt"))["area"]
     assert flat_m > flat_b
+
+
+def test_loft_sheet_coords_round_trip_and_typed_distances():
+    part = LO.new_loft({"shape": "rect", "w": 0.4, "d": 0.3}, {"shape": "circle", "dia": 0.2}, 0.3)
+    fr = LO._ruling_frame(part)
+    fac = LO.facets(part)
+    p = fac[len(fac) // 3][0].mean(0)
+    tau, mu = LO.sheet_coords(part, p, fr)
+    q, _s = LO.sheet_point(part, tau, mu, fr)
+    assert np.linalg.norm(q - p) < 2e-3                      # back to (nearly) the same point
+    d = LO.sheet_dims(part, tau, mu, fr)
+    assert all(x >= -1e-9 for x in d)
+    tau2, mu2, d2 = LO.place_on_sheet(part, tau, mu, {0: ("lo", 0.1), 1: ("hi", 0.05)}, fr=fr)
+    assert d2[0] == pytest.approx(0.1, abs=1e-6) and d2[3] == pytest.approx(0.05, abs=1e-6)
+
+
+def test_gussets_and_ribs_at_given_distances():
+    part = M.new_plate((0, 0, 0), (1, 0, 0), (0, 1, 0), [(0, 0), (0.3, 0), (0.3, 0.2), (0, 0.2)])
+    part, fid = M.add_flange(part, 0, 0, math.pi / 2, 0.05)
+    A, B = FT.bend_span(part, fid)
+    e = (B - A) / np.linalg.norm(B - A)
+    pl = FT.gussets(part, fid, 2, at=[0.04, 0.1])
+    zs = sorted(float((np.asarray(g["base"]["origin"]) - A) @ e) for g in pl)
+    assert zs == pytest.approx([0.04, 0.1], abs=1e-9)
+    q = FT.add_ribs(part, fid, 1, at=[0.06])
+    span = float(np.linalg.norm(B - A))
+    assert M.flange_by_id(q, fid)["ribs"][0]["at"] * span == pytest.approx(0.06)

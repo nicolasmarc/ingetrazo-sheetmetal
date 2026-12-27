@@ -1001,3 +1001,127 @@ def holed_flat_solid(part):
     Nz = np.tile([0.0, 0.0, 1.0], (len(P), 1))
     return thicken(P, Nz, loops, float(part["t"]))
 
+
+
+# --------------------------------------------------------------------------- placing along the sheet
+def _ruling_frame(part):
+    """The rulings of the walk: 3D and flat ends of each, ``(A3, B3, fa, fb)`` (S each)."""
+    A, B, seq, _f = rulings(part)
+    fa, fb = unfold(part)
+    A3 = np.array([A[i] for i, _j in seq]); B3 = np.array([B[j] for _i, j in seq])
+    return A3, B3, np.asarray(fa, float), np.asarray(fb, float)
+
+
+def _ruling_at(fr, tau):
+    A3, B3, fa, fb = fr
+    S = len(fa)
+    s = min(max(int(math.floor(tau)), 0), S - 2); lam = min(max(tau - s, 0.0), 1.0)
+    lerp = lambda X: X[s] + lam * (X[s + 1] - X[s])          # noqa: E731
+    return lerp(A3), lerp(B3), lerp(fa), lerp(fb), s
+
+
+def _along(fr, mu, tau):
+    """Length along the sheet, at height ``mu`` (0 bottom, 1 top), from the seam to ``tau``."""
+    _A3, _B3, fa, fb = fr
+    P = fa + mu * (fb - fa)
+    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    s = min(max(int(math.floor(tau)), 0), len(P) - 2); lam = min(max(tau - s, 0.0), 1.0)
+    return float(seg[:s].sum() + lam * seg[s])
+
+
+def _tau_for(fr, mu, x):
+    _A3, _B3, fa, fb = fr
+    P = fa + mu * (fb - fa)
+    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    x = min(max(x, 0.0), float(cum[-1]))
+    s = int(np.searchsorted(cum, x, side="right") - 1); s = min(max(s, 0), len(seg) - 1)
+    return s + ((x - cum[s]) / seg[s] if seg[s] > 1e-15 else 0.0)
+
+
+def sheet_coords(part, p3, fr=None):
+    """Where a point of the sheet sits: ``(tau, mu)`` — ``tau`` along the walk of rulings
+    (step index plus fraction), ``mu`` up its ruling (0 bottom, 1 top)."""
+    fr = fr if fr is not None else _ruling_frame(part)
+    fac = facets(part)
+    q, _d = to_flat(part, p3, None, fac)
+    best = None
+    for k, (T3, _T2) in enumerate(fac):
+        w, dist = _bary(T3, np.asarray(p3, float))
+        if w is not None and (best is None or dist < best[0]):
+            best = (dist, k)
+    k = best[1]
+    _A3, _B3, fa, fb = fr
+
+    def side(lam):
+        a = fa[k] + lam * (fa[k + 1] - fa[k]); b = fb[k] + lam * (fb[k + 1] - fb[k])
+        e = b - a; w = q - a
+        return e[0] * w[1] - e[1] * w[0]
+    lo, hi = 0.0, 1.0
+    f0 = side(lo)
+    for _ in range(40):
+        m = (lo + hi) / 2
+        if (side(m) > 0) == (f0 > 0):
+            lo = m
+        else:
+            hi = m
+    lam = (lo + hi) / 2
+    a = fa[k] + lam * (fa[k + 1] - fa[k]); b = fb[k] + lam * (fb[k + 1] - fb[k])
+    e = b - a
+    mu = float(np.clip((q - a) @ e / max(e @ e, 1e-30), 0.0, 1.0))
+    return k + lam, mu
+
+
+def sheet_point(part, tau, mu, fr=None):
+    """The 3D point at ``(tau, mu)`` and the facet it lies on."""
+    fr = fr if fr is not None else _ruling_frame(part)
+    a3, b3, _a2, _b2, s = _ruling_at(fr, tau)
+    return a3 + mu * (b3 - a3), s
+
+
+def sheet_dims(part, tau, mu, fr=None):
+    """Distances of a point of the sheet: ``(from the seam, to the other end, up from the
+    bottom, down from the top)``, all measured on the flat pattern."""
+    fr = fr if fr is not None else _ruling_frame(part)
+    _a3, _b3, a2, b2, _s = _ruling_at(fr, tau)
+    Lr = float(np.linalg.norm(b2 - a2))
+    x = _along(fr, mu, tau); tot = _along(fr, mu, len(fr[2]) - 1)
+    return x, tot - x, mu * Lr, (1 - mu) * Lr
+
+
+def place_on_sheet(part, tau, mu, locks, half=0.0, snap=0.005, fr=None):
+    """Move ``(tau, mu)`` to typed distances (``locks`` {0: along, 1: up}: (side, value)) or
+    else to the middle / round distances. ``half``: half a row's length along the sheet,
+    so the distances go to the row's end features. Returns ``(tau, mu, dims ← → ↓ ↑)``."""
+    fr = fr if fr is not None else _ruling_frame(part)
+    S = len(fr[2]) - 1
+    for _it in range(3):
+        _a3, _b3, a2, b2, _s = _ruling_at(fr, tau)
+        Lr = float(np.linalg.norm(b2 - a2))
+        if 1 in locks:
+            side, v = locks[1]
+            mu = v / Lr if side == "lo" else 1 - v / Lr
+        else:
+            y = mu * Lr
+            if abs(y - Lr / 2) < 0.04 * Lr:
+                mu = 0.5
+            else:
+                lo_side = y < Lr / 2
+                d = round((y if lo_side else Lr - y) / snap) * snap
+                mu = d / Lr if lo_side else 1 - d / Lr
+        mu = min(max(mu, 0.0), 1.0)
+        tot = _along(fr, mu, S); x = _along(fr, mu, tau)
+        if 0 in locks:
+            side, v = locks[0]
+            x = half + v if side == "lo" else tot - half - v
+        else:
+            lo_, hi_ = half, tot - half
+            if abs(x - tot / 2) < 0.04 * tot:
+                x = tot / 2
+            else:
+                lo_side = x - lo_ < hi_ - x
+                d = round(((x - lo_) if lo_side else (hi_ - x)) / snap) * snap
+                x = lo_ + d if lo_side else hi_ - d
+        tau = _tau_for(fr, mu, x)
+    d = sheet_dims(part, tau, mu, fr)
+    return tau, mu, (d[0] - half, d[1] - half, d[2], d[3])
