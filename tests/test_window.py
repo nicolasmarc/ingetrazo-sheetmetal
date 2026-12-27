@@ -205,3 +205,16 @@ def test_tilted_loft_in_window(win):
     panel.update_loft()
     assert ui.part_of(tool.group())["tilt"] == [20.0, -10.0]         # refused, unchanged
     panel.tx.setValue(0.0); panel.ty.setValue(0.0)
+
+
+def test_sections_fold_and_remember(win):
+    app, w = win
+    sm = _ext(); panel = sm._STATE["panel"]
+    head = panel.sections["loft"]
+    body = head.parent().findChild(type(panel), "sheetmetal_section_body") or None
+    was = head.isChecked()
+    head.setChecked(not was); _pump(app, 0.05)
+    from PySide6.QtCore import QSettings
+    assert str(QSettings().value("sheetmetal/section/loft")).lower() in (("true", "1") if not was else ("false", "0"))
+    assert panel.tx.isVisibleTo(panel) == (not was)
+    head.setChecked(was)

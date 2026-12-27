@@ -885,6 +885,7 @@ def make_panel(app):
             self.app = app
             self.tool = Tool(app, self)
             self.boxes = []
+            self.sections = {}
             outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
             sc = QScrollArea(); sc.setWidgetResizable(True); outer.addWidget(sc)
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -895,7 +896,7 @@ def make_panel(app):
                 b = LenBox(m, lo, hi); self.boxes.append(b); return b
 
             # new sheet
-            g = QGroupBox(T("New sheet")); gl = QVBoxLayout(g); lay.addWidget(g)
+            g, gl = self._section(T("New sheet"), "new", QVBoxLayout, True); lay.addWidget(g)
             row = QHBoxLayout(); gl.addLayout(row)
             self.btn_plate = QPushButton(icon("plate"), T("Base plate"))
             self.btn_loft = QPushButton(icon("loft"), T("Sheet loft"))
@@ -911,7 +912,7 @@ def make_panel(app):
             hint.setWordWrap(True); hint.setStyleSheet("color:#666"); gl.addWidget(hint)
 
             # material
-            g = QGroupBox(T("Material")); f = QFormLayout(g); lay.addWidget(g)
+            g, f = self._section(T("Material"), "material", QFormLayout, True); lay.addWidget(g)
             self.mat = QComboBox()
             for k in MATERIAL_KEYS:
                 self.mat.addItem(T(MATERIAL_NAMES[k]), k)
@@ -927,7 +928,7 @@ def make_panel(app):
             self.t.valueChanged.connect(lambda _v: self._material_defaults())
 
             # loft
-            g = QGroupBox(T("Sheet loft")); f = QFormLayout(g); lay.addWidget(g)
+            g, f = self._section(T("Sheet loft"), "loft", QFormLayout, False); lay.addWidget(g)
             self.bshape = QComboBox(); self.tshape = QComboBox()
             for k in SHAPES:
                 self.bshape.addItem(T(SHAPE_NAMES[k]), k); self.tshape.addItem(T(SHAPE_NAMES[k]), k)
@@ -957,7 +958,7 @@ def make_panel(app):
             f.addRow(self.btn_loft_upd)
 
             # selected part
-            g = QGroupBox(T("Selected part")); gl = QVBoxLayout(g); lay.insertWidget(0, g)
+            g, gl = self._section(T("Selected part"), "part", QVBoxLayout, True); lay.insertWidget(0, g)
             self.info = QLabel(T("Select a sheet part to see its flat pattern and handles."))
             self.info.setWordWrap(True); self.info.setTextFormat(Qt.RichText); gl.addWidget(self.info)
             row = QHBoxLayout(); gl.addLayout(row)
@@ -972,7 +973,7 @@ def make_panel(app):
             self.handles_on.toggled.connect(self._toggle_handles)
 
             # rules
-            g = QGroupBox(T("Rules")); f = QFormLayout(g); lay.addWidget(g)
+            g, f = self._section(T("Rules"), "rules", QFormLayout, False); lay.addWidget(g)
             self.fmin = QDoubleSpinBox(); self.fmin.setRange(0.5, 50); self.fmin.setDecimals(1)
             self.fmin.setValue(rules.FLANGE_MIN_FACTOR); self.fmin.setSuffix(" × t")
             f.addRow(T("Shortest flange"), self.fmin)
@@ -989,7 +990,9 @@ def make_panel(app):
                              "square: scale. Purple square at a corner: click to close it (one way, "
                              "the other, open). After a drag, type a value. Delete over an arc: "
                              "remove that flange."))
-            help_.setWordWrap(True); help_.setStyleSheet("color:#555"); lay.addWidget(help_)
+            help_.setWordWrap(True); help_.setStyleSheet("color:#555")
+            g, hl = self._section(T("Help"), "help", QVBoxLayout, False); lay.addWidget(g)
+            hl.addWidget(help_)
             lay.addStretch(1)
 
             self.btn_plate.clicked.connect(self.create_plate)
@@ -1001,6 +1004,43 @@ def make_panel(app):
             self.btn_fold.clicked.connect(lambda: self.set_flat(False))
             self._material_defaults()
             self.refresh()
+
+        def _section(self, title, key, layout_cls, open_default):
+            """A section that folds away: a header with an arrow, its content under it.
+            Whether it is open is remembered between sessions."""
+            from PySide6.QtCore import QSettings
+
+            box = QWidget()
+            v = QVBoxLayout(box); v.setContentsMargins(0, 2, 0, 2); v.setSpacing(2)
+            head = QToolButton(box)
+            head.setText(title); head.setCheckable(True)
+            head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            from PySide6.QtWidgets import QSizePolicy
+            head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            head.setStyleSheet("QToolButton { border: none; font-weight: 600; padding: 3px 2px;"
+                               " text-align: left; }")
+            body = QWidget(box)
+            body.setObjectName("sheetmetal_section_body")
+            body.setStyleSheet("#sheetmetal_section_body { border: 1px solid palette(mid);"
+                               " border-radius: 4px; }")
+            inner = layout_cls(body)
+            v.addWidget(head); v.addWidget(body)
+            st = QSettings()
+            name = f"sheetmetal/section/{key}"
+            val = st.value(name, None)
+            shown = open_default if val is None else str(val).lower() in ("true", "1")
+
+            def apply(on, save=True):
+                head.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+                body.setVisible(on)
+                if save:
+                    QSettings().setValue(name, bool(on))
+
+            head.setChecked(shown)
+            head.toggled.connect(apply)
+            apply(shown, save=False)
+            self.sections[key] = head
+            return box, inner
 
         def _pair(self, a, b):
             w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)

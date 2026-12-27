@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 — not released
+
+FR : sections du panneau repliables (titre avec flèche), état mémorisé d'une session à l'autre ; Lissage tôle, Règles et Aide repliées au départ.
+
+EN: foldable panel sections (title with an arrow), remembered between sessions; Sheet loft, Rules and Help folded at first.
+
 ## 0.2.1 — not released
 
 FR : « Faire une tôle des faces sélectionnées » : des faces dessinées ou importées (entonnoir, trémie…) deviennent une pièce de tôle ; dépliage exact face par face, écart mesuré si la surface n'est pas développable, chevauchements signalés, lignes de pli et leurs angles, déplier / replier, DXF.

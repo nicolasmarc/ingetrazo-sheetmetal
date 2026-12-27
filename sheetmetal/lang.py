@@ -126,6 +126,7 @@ FR = {
     "Saved: {p}": "Enregistré : {p}",
     "Top tilt X / Y": "Inclinaison du haut X / Y",
     "UP": "HAUT",
+    "Help": "Aide",
     "Make the selected faces a sheet": "Faire une tôle des faces sélectionnées",
     "Faces drawn by hand or imported (a funnel, a hopper...): they become a sheet part you can unfold and export.":
         "Faces dessinées à la main ou importées (entonnoir, trémie…) : elles deviennent une pièce de tôle à déplier et exporter.",
@@ -220,6 +221,7 @@ ES = {
     "Saved: {p}": "Guardado: {p}",
     "Top tilt X / Y": "Inclinación de arriba X / Y",
     "UP": "ARRIBA",
+    "Help": "Ayuda",
     "Make the selected faces a sheet": "Hacer una chapa con las caras seleccionadas",
     "Faces drawn by hand or imported (a funnel, a hopper...): they become a sheet part you can unfold and export.":
         "Caras dibujadas a mano o importadas (embudo, tolva…): se vuelven una pieza de chapa para desplegar y exportar.",
