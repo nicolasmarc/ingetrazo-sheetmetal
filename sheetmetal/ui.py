@@ -1065,6 +1065,8 @@ class Tool:
             return T("A hole crosses its face's border")
         if code == "hole_overlap":
             return T("Two holes overlap")
+        if code == "form_overlap":
+            return T("Two tools overlap (or touch a hole): widen the pitch")
         if code == "form_edge":
             return T("A tool crosses the face's border or comes within two thicknesses of it")
         if code == "hole_lost":
@@ -1465,13 +1467,17 @@ def make_panel(app):
             f.addRow(self.btn_tabs)
             self.hpin = L(0.003, 0.0005, 0.05); self.hk = L(0.01, 0.002, 1.0)
             self.hgap = L(0.0005, 0.0, 0.01); self.hclear = L(0.0002, 0.0, 0.01)
+            self.hleaf = L(0.05, 0.005, 2.0)
+            self.hleaf.setToolTip(T("One part selected: the hinge goes on the edge you click and a new "
+                                    "leaf this wide is made beyond it."))
             self.hflip = QCheckBox(T("Roll on the other side"))
             f.addRow(T("Pin Ø"), self.hpin)
             f.addRow(T("Knuckle length"), self.hk)
             f.addRow(T("Gap between knuckles"), self.hgap)
             f.addRow(T("Clearance round the knuckles"), self.hclear)
+            f.addRow(T("New leaf width"), self.hleaf)
             f.addRow(self.hflip)
-            self.btn_hinge = QPushButton(icon("hinge"), T("Hinge between the 2 selected plates"))
+            self.btn_hinge = QPushButton(icon("hinge"), T("Hinge: 2 plates selected, or click an edge"))
             self.btn_hinge.setToolTip(T("Two plates edge to edge in one plane: their edges get knuckles, "
                                         "rolled round the pin, one plate after the other; each plate is "
                                         "cut back where the other's knuckles turn. The flat pattern has "
@@ -2067,6 +2073,9 @@ def make_panel(app):
             """The next click on a sheet part in the model places holes, gussets or ribs; for
             tabs and hinges (between the two selected parts) the preview shows at once and a
             click in the model applies it."""
+            if mode == "hinge" and len([g for g in self.tool.groups()
+                                        if part_of(g).get("kind") == "folded"]) != 2:
+                mode = "hinge1"                              # one part: hinge on an edge + a new leaf
             if mode in ("tabs", "hinge"):
                 plan = self._pair_plan(mode)
                 if plan is None or plan.get("error"):
@@ -2081,7 +2090,9 @@ def make_panel(app):
                 return
             self.tool.mode = mode
             self.tool.ghost = None
-            msg = {"hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
+            msg = {"hinge1": T("Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). "
+                               "Two plates selected: the hinge joins them."),
+                   "hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
                    "jog": T("Click near a free edge: it gets the jog (Esc: cancel)."),
                    "form": T("Click on a flat face of a folded part to place the tools (Esc: cancel)."),
                    "hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
@@ -2213,6 +2224,9 @@ def make_panel(app):
             """What a click does while a mode is armed (``O``, ``D``: the click's ray)."""
             mode = self.tool.mode
             self.tool.mode = None
+            if mode == "hinge" and len([g for g in self.tool.groups()
+                                        if part_of(g).get("kind") == "folded"]) != 2:
+                mode = "hinge1"                              # one part: hinge on an edge + a new leaf
             if mode in ("tabs", "hinge"):
                 plan = self._pair_plan(mode)
                 if plan is None or plan.get("error"):
@@ -2222,6 +2236,12 @@ def make_panel(app):
                 return (plan["a"], plan["b"])
             if mode == "hole":
                 return self.place_holes(O, D)
+            if mode == "hinge1":
+                plan = self._plan_hinge1(O, D)
+                if plan is None or plan.get("why"):
+                    self._say(plan["why"] if plan else T("Click near a free edge of a folded part."))
+                    return None
+                return self._apply_hinge1(plan)
             if mode in ("hem", "jog"):
                 plan = self._plan_edge(O, D, mode)
                 if plan is None or plan.get("why"):
@@ -2414,6 +2434,60 @@ def make_panel(app):
             out["new"] = new
             return out
 
+        def _plan_hinge1(self, O, D):
+            """A hinge on the free edge nearest the click, with a new leaf beyond it."""
+            hit = self._hit(O, D, ("folded",))
+            if hit is None:
+                return None
+            g, part, h = hit
+            pid, uv = h[1], h[2]
+            edge = FT.nearest_free_edge(part, pid, uv)
+            if edge is None:
+                return {"group": g, "why": T("That face has no free edge left."), "lines": [], "text": ""}
+            leaf = FT.hinge_leaf(part, pid, edge, self.hleaf.metres())
+            try:
+                na, nb, info = FT.hinge_plan(part, leaf, self.hpin.metres(), self.hk.metres(),
+                                             self.hgap.metres(), self.hclear.metres(),
+                                             -1.0 if self.hflip.isChecked() else 1.0, pid_a=pid, edge_a=edge)
+            except ValueError as ex:
+                why = T("The common edge is too short for three knuckles.") if str(ex) == "hinge_short" \
+                    else T("No hinge on that edge.")
+                return {"group": g, "why": why, "lines": [], "text": T("Hinge")}
+            ghost = self._pair_ghost("hinge", na, nb, info, g, g)
+            b = nb["base"]; o = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+            ghost["lines"].append([o + q[0] * u + q[1] * v for q in b["poly"]])
+            return {"group": g, "na": na, "nb": nb, "why": None, "lines": ghost["lines"],
+                    "text": ghost["text"] + " · " + T("new leaf {w}", w=fmt_len(self.hleaf.metres()))}
+
+        def _apply_hinge1(self, plan):
+            """The new leaf and the hinge on the part: one step to undo."""
+            g = plan["group"]
+            na = self.tool.finish(plan["na"]); nb = plan["nb"]
+            leaf = new_group(nb, T("Hinge leaf of {name}", name=g.name or T("Sheet")))
+            edit = make_edit_command(g, na)
+            Command = _command_base()
+
+            class AddLeaf(Command):
+                def do(self, scene):
+                    scene.groups.append(leaf); edit.do(scene)
+
+                def undo(self, scene):
+                    edit.undo(scene)
+                    if leaf in scene.groups:
+                        scene.groups.remove(leaf)
+                    try:
+                        scene.selection.discard(leaf)
+                    except Exception:                        # noqa: BLE001
+                        pass
+            vp = self.app.viewport
+            vp.history.execute(AddLeaf())
+            try:
+                vp.notify_scene_changed()
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.update(); self.refresh()
+            return (g, leaf)
+
         def _plan_forms(self, O, D):
             hit = self._hit(O, D, ("folded",))
             if hit is None:
@@ -2426,11 +2500,14 @@ def make_panel(app):
             kind = self.fm_kind.currentData()
             side = 1.0 if float(np.asarray(D) @ pan.N) < 0 else -1.0
             forms = []
+            # a row of louvres (or rectangular embosses) stands side by side: each one's length
+            # across the row, the pitch from one to the next
+            across = math.atan2(ax[1], ax[0]) + (math.pi / 2 if kind != "emboss_round" else 0.0)
             for q in FT.row_of_holes(tuple(c), ax, 1.0, self.fm_n.value(), self.fm_p.metres()):
                 w_ = self.fm_w.metres()
                 forms.append({"panel": pid, "c": q["c"], "kind": kind, "w": w_,
                               "l": w_ if kind == "emboss_round" else self.fm_l.metres(),
-                              "h": self.fm_h.metres(), "a": math.atan2(ax[1], ax[0]), "side": side})
+                              "h": self.fm_h.metres(), "a": across, "side": side})
             why = FT.forms_fit(part, pid, forms)
             lift = pan.N * side * (float(part["t"]) / 2 + 1e-4)
             lines = [[pan.world(q) + lift for q in FT.form_outline(fm)] for fm in forms]
@@ -2463,6 +2540,12 @@ def make_panel(app):
                 if plan["why"]:
                     text += "\n" + Tool.reason_text((plan["why"], None))
                 return {"lines": plan["lines"], "ok": plan["why"] is None, "text": text}
+            if mode == "hinge1":
+                plan = self._plan_hinge1(O, D)
+                if plan is None:
+                    return None
+                return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": False,
+                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else "")}
             if mode in ("hem", "jog"):
                 plan = self._plan_edge(O, D, mode)
                 if plan is None:
@@ -2802,7 +2885,7 @@ def make_toolbar(app, panel):
             if section:
                 panel.focus_section(section)
             if mode is not None:
-                if panel.tool.mode == mode:                  # pressed again: stand down
+                if panel.tool.mode == mode or (mode == "hinge" and panel.tool.mode == "hinge1"):
                     panel.tool.mode = None; panel.tool.ghost = None
                     panel.refresh(); app.viewport.update()
                 else:
@@ -2819,6 +2902,7 @@ def make_toolbar(app, panel):
 
     def sync():
         m = panel.tool.mode
+        m = "hinge" if m == "hinge1" else m
         for act, mode in acts.values():
             if mode is not None and act.isChecked() != (m == mode):
                 act.setChecked(m == mode)

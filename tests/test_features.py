@@ -323,7 +323,7 @@ def test_louvres_and_embosses():
     d = dxf.flat_drawing(q)
     assert len(d["form"]) == 3 and any(x[2].startswith("LOUVRE 40x10") for x in d["text"])
     assert "\nFORM\n" in dxf.dxf_text(q)
-    assert FT.forms_fit(q, 0, [dict(fm[0])]) == "hole_overlap"
+    assert FT.forms_fit(q, 0, [dict(fm[0])]) == "form_overlap"
     assert FT.forms_fit(p, 0, [dict(fm[0], c=[0.005, 0.1])]) == "form_edge"
 
 

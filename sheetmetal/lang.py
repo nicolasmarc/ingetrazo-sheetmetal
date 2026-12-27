@@ -252,7 +252,6 @@ FR = {
     "A slot would cut the edge of a bent face: move the parts so the tabs land on a flat face, or on the base plate's edge.": "Une mortaise couperait le bord d'un pli : place les pièces pour que les tenons tombent sur une face plane, ou sur le bord de la tôle de base.",
     'Clearance round the knuckles': 'Jeu autour des charnons',
     'Gap between knuckles': 'Jeu entre charnons',
-    'Hinge between the 2 selected plates': 'Charnière entre les 2 plaques sélectionnées',
     'Knuckle length': 'Longueur des charnons',
     'No two edges lie side by side in one plane: put the plates edge to edge (a small gap is fine).': 'Aucune arête côte à côte dans un même plan : mets les plaques bord à bord (un petit jeu est possible).',
     'Pin Ø': 'Ø de la broche',
@@ -311,6 +310,14 @@ FR = {
     'Welded gussets': 'Goussets soudés',
     'Show the Sheet Metal toolbar': "Afficher la barre d'outils Tôlerie",
     'All the tools in one row; drag it to any side of the window.': "Tous les outils sur une rangée ; glisse-la sur n'importe quel bord de la fenêtre.",
+    'Two tools overlap (or touch a hole): widen the pitch': "Deux outils se chevauchent (ou touchent un perçage) : augmente l'entraxe",
+    'Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). Two plates selected: the hinge joins them.': "Clique près d'un bord libre : il reçoit la charnière et une nouvelle aile (Échap : annuler). Avec deux plaques sélectionnées, la charnière les relie.",
+    'No hinge on that edge.': 'Pas de charnière possible sur ce bord.',
+    'new leaf {w}': 'nouvelle aile {w}',
+    'Hinge leaf of {name}': 'Aile de charnière de {name}',
+    'One part selected: the hinge goes on the edge you click and a new leaf this wide is made beyond it.': 'Une seule pièce sélectionnée : la charnière va sur le bord cliqué et une nouvelle aile de cette largeur est créée en face.',
+    'New leaf width': 'Largeur de la nouvelle aile',
+    'Hinge: 2 plates selected, or click an edge': 'Charnière : 2 plaques sélectionnées, ou clic sur un bord',
 }
 
 ES = {
@@ -522,7 +529,6 @@ ES = {
     "A slot would cut the edge of a bent face: move the parts so the tabs land on a flat face, or on the base plate's edge.": 'Una ranura cortaría el borde de un doblez: coloca las piezas para que las lengüetas caigan en una cara plana o en el borde de la chapa base.',
     'Clearance round the knuckles': 'Holgura alrededor de los nudillos',
     'Gap between knuckles': 'Holgura entre nudillos',
-    'Hinge between the 2 selected plates': 'Bisagra entre las 2 placas seleccionadas',
     'Knuckle length': 'Largo de los nudillos',
     'No two edges lie side by side in one plane: put the plates edge to edge (a small gap is fine).': 'Ninguna arista lado a lado en un mismo plano: pon las placas borde con borde (se admite una pequeña holgura).',
     'Pin Ø': 'Ø del pasador',
@@ -581,6 +587,14 @@ ES = {
     'Welded gussets': 'Cartelas soldadas',
     'Show the Sheet Metal toolbar': 'Mostrar la barra de herramientas Chapa',
     'All the tools in one row; drag it to any side of the window.': 'Todas las herramientas en una fila; arrástrala a cualquier lado de la ventana.',
+    'Two tools overlap (or touch a hole): widen the pitch': 'Dos herramientas se solapan (o tocan un agujero): aumenta el paso',
+    'Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). Two plates selected: the hinge joins them.': 'Pulsa cerca de un borde libre: recibe la bisagra y una nueva hoja (Esc: cancelar). Con dos placas seleccionadas, la bisagra las une.',
+    'No hinge on that edge.': 'No cabe bisagra en ese borde.',
+    'new leaf {w}': 'nueva hoja {w}',
+    'Hinge leaf of {name}': 'Hoja de bisagra de {name}',
+    'One part selected: the hinge goes on the edge you click and a new leaf this wide is made beyond it.': 'Una sola pieza seleccionada: la bisagra va en el borde pulsado y se crea enfrente una hoja de este ancho.',
+    'New leaf width': 'Ancho de la nueva hoja',
+    'Hinge: 2 plates selected, or click an edge': 'Bisagra: 2 placas seleccionadas, o clic en un borde',
 }
 
 TABLES = {"fr": FR, "es": ES}

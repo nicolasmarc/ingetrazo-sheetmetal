@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.10 — not released
+
+FR : ouïes (et emboutis rectangulaires) en ligne côte à côte, leur longueur en travers de la ligne (avant : bout à bout, toujours en chevauchement avec l'entraxe par défaut) ; message « deux outils se chevauchent ». Plus d'encoches de dégagement sur les murs dont les retours sont coupés d'onglet (les « petites faces » dans les angles). Charnière sur une seule pièce : clic près d'un bord libre (tôle de base ou bord plié), la charnière s'y fait et une nouvelle aile est créée en face (largeur réglable) ; une seule annulation défait les deux.
+
+EN: louvres (and rectangular embosses) in a row stand side by side, their length across the row (before: end to end, always overlapping at the default pitch); "two tools overlap" message. No more relief notches on walls whose lips are mitred (the "little faces" in the corners). Hinge on one part: click near a free edge (base or flange), the hinge goes there and a new leaf is made beyond it (width set in the panel); one undo takes both off.
+
 ## 0.3.9 — not released
 
 FR : case « Afficher la barre d'outils Tôlerie » en haut du panneau ; elle suit aussi la barre fermée ou rouverte depuis la fenêtre.

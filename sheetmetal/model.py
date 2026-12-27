@@ -410,10 +410,12 @@ def _panel_loop2(part, pan, bends, flat=False):
     where a flange stops short of its edge's end, and the panel's own bend attachment."""
     loop = []
     n = len(pan.poly)
-    starts = {}
+    starts = {}; plain = set()
     for f in children(part, pan.id):
         bd = bends[f["id"]]
         starts[f["edge"]] = (bd["a1"], bd["b1"])
+        if f.get("auto_corner"):                   # a lip mitred in a corner: no relief notch
+            plain.add(f["edge"])
     wr, dr = relief_size(part)
     use_relief = bool(part.get("relief", True))
     for i in range(n):
@@ -426,8 +428,9 @@ def _panel_loop2(part, pan, bends, flat=False):
         if i in starts:
             a1, b1 = starts[i]
             e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
+            relief_here = use_relief and i not in plain
             if np.linalg.norm(a1 - a) > 1e-9:
-                if use_relief:
+                if relief_here:
                     p1 = a1 - e2 * min(wr, float(np.dot(a1 - a, e2)))
                     if np.linalg.norm(p1 - a) > 1e-9:
                         pts.append(p1)
@@ -435,7 +438,7 @@ def _panel_loop2(part, pan, bends, flat=False):
                 pts.append(a1)
             if np.linalg.norm(b - b1) > 1e-9:
                 pts.append(b1)
-                if use_relief:
+                if relief_here:
                     q1 = b1 + e2 * min(wr, float(np.dot(b - b1, e2)))
                     pts += [b1 - o2 * dr, q1 - o2 * dr]
                     if np.linalg.norm(q1 - b) > 1e-9:

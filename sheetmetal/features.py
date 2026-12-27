@@ -910,20 +910,19 @@ def edge_points(part, pan, i, a, b, flat=True):
     """Every extra point on base edge ``i`` (from ``a`` to ``b``): tabs, notches, hinge
     knuckles (their whole developed length when ``flat``, the straight run in 3D) and the
     hinge's reliefs, in order along the edge."""
-    if pan.id != 0:
-        return []
     e = (b - a) / np.linalg.norm(b - a); o = np.array([e[1], -e[0]])
     groups = []
-    tp = tab_points(part, pan, i, a, b)
-    for k in range(0, len(tp), 4):
-        groups.append(tp[k:k + 4])
-    for h in part.get("holes", []):
-        if h.get("notch") and int(h.get("panel", 0)) == 0:
-            cut = notch_cut(part, h)
-            if cut is not None and cut[0] == i:
-                groups.append(cut[1])
+    if pan.id == 0:
+        tp = tab_points(part, pan, i, a, b)
+        for k in range(0, len(tp), 4):
+            groups.append(tp[k:k + 4])
+        for h in part.get("holes", []):
+            if h.get("notch") and int(h.get("panel", 0)) == 0:
+                cut = notch_cut(part, h)
+                if cut is not None and cut[0] == i:
+                    groups.append(cut[1])
     for hg in part.get("hinges", []):
-        if hg["edge"] != i:
+        if hg["edge"] != i or int(hg.get("panel", 0)) != pan.id:
             continue
         run = float(hg["run"])
         ln = run + (curl_length(part, hg) if flat else 0.0)
@@ -945,7 +944,29 @@ def edge_points(part, pan, i, a, b, flat=True):
     return out
 
 
-def hinge_plan(part_a, part_b, d=0.003, k=0.01, gap=0.0005, clear=0.0002, side=1.0, wrap=1.5 * math.pi):
+def hinge_leaf(part, pid, edge, width=0.05, gap=None):
+    """A plate to hinge on edge ``edge`` of panel ``pid``: in the panel's plane, beyond the
+    edge, as long as the edge and ``width`` wide, ``gap`` away (default one thickness)."""
+    from . import model as M
+    pans, _b = M.panels(part)
+    pan = pans[pid]
+    a2, b2 = pan.edge(edge)
+    A, B = pan.world(a2), pan.world(b2)
+    L = float(np.linalg.norm(B - A)); e = (B - A) / L
+    o = np.cross(e, pan.N)                                 # outward, in the panel's plane
+    g = float(part["t"]) if gap is None else float(gap)
+    leaf = M.new_plate((A + o * g).tolist(), e.tolist(), o.tolist(),
+                       [(0.0, 0.0), (L, 0.0), (L, float(width)), (0.0, float(width))],
+                       t=float(part["t"]), material=part.get("material", "steel"), r=part["r"],
+                       k=part.get("k"))
+    for key in ("k_mode", "k_table"):
+        if key in part:
+            leaf[key] = part[key]
+    return leaf
+
+
+def hinge_plan(part_a, part_b, d=0.003, k=0.01, gap=0.0005, clear=0.0002, side=1.0, wrap=1.5 * math.pi,
+               pid_a=None, edge_a=None):
     """A hinge between two plates lying edge to edge in one plane: knuckles rolled round a
     pin of Ø ``d``, ``k`` long, ``gap`` between them, alternately from each plate.
 
@@ -955,14 +976,15 @@ def hinge_plan(part_a, part_b, d=0.003, k=0.01, gap=0.0005, clear=0.0002, side=1
     if part_a.get("kind") != "folded" or part_b.get("kind") != "folded":
         raise ValueError("hinge_kind")
     pa, _ = M.panels(part_a); pb, _ = M.panels(part_b)
-    A0, B0 = pa[0], pb[0]
+    pid_a = 0 if pid_a is None else int(pid_a)
+    A0, B0 = pa[pid_a], pb[0]
     t = float(part_a["t"])
     ri = d / 2.0; rm = ri + t / 2.0
     need = math.sqrt(max((ri + t + clear) ** 2 - ri ** 2, 0.0))   # the other's knuckle clears here
     best = None
     if abs(abs(float(A0.N @ B0.N)) - 1.0) > 1e-6 or abs(float((B0.O - A0.O) @ A0.N)) > 1e-4:
         raise ValueError("hinge_none")
-    for i in M.free_edges(part_a, 0):
+    for i in ([edge_a] if edge_a is not None else M.free_edges(part_a, pid_a)):
         a2, b2 = A0.edge(i)
         Aa, Ab = A0.world(a2), A0.world(b2)
         e = (Ab - Aa) / np.linalg.norm(Ab - Aa); oa = np.cross(e, A0.N)
@@ -1004,8 +1026,9 @@ def hinge_plan(part_a, part_b, d=0.003, k=0.01, gap=0.0005, clear=0.0002, side=1
     na = copy.deepcopy(part_a); nb = copy.deepcopy(part_b)
     na.setdefault("uid", new_uid()); nb.setdefault("uid", new_uid())
     common = {"ri": ri, "run": run, "relief": relief, "wrap": wrap, "side": float(side), "d": d}
-    na["hinges"] = [h for h in na.get("hinges", []) if h["edge"] != i] + [dict(
-        common, edge=i, own=[list(sg) for sg in a_own], other=[list(widen(sg)) for sg in b_own], partner=nb["uid"])]
+    na["hinges"] = [h for h in na.get("hinges", [])
+                    if (h["edge"], int(h.get("panel", 0))) != (i, pid_a)] + [dict(
+        common, edge=i, panel=pid_a, own=[list(sg) for sg in a_own], other=[list(widen(sg)) for sg in b_own], partner=nb["uid"])]
     tob = lambda sg: sorted([on_b(sg[0]), on_b(sg[1])])                  # noqa: E731
     flip = 1.0 if float(A0.N @ B0.N) > 0 else -1.0
     nb["hinges"] = [h for h in nb.get("hinges", []) if h["edge"] != j] + [dict(
@@ -1019,10 +1042,12 @@ def hinge_solids(part):
     if not part.get("hinges"):
         return np.zeros((0, 3)), []
     pans, _b = M.panels(part)
-    P0 = pans[0]
     t = float(part["t"])
     V = []; F = []
     for hg in part["hinges"]:
+        P0 = pans.get(int(hg.get("panel", 0)))
+        if P0 is None:
+            continue
         a2, b2 = P0.edge(hg["edge"])
         A = P0.world(a2); B = P0.world(b2)
         e = (B - A) / np.linalg.norm(B - A); o = np.cross(e, P0.N); n = P0.N * float(hg["side"])
@@ -1062,8 +1087,11 @@ def hinge_tubes(part):
     out = []
     if not part.get("hinges"):
         return out
-    pans, _b = M.panels(part); P0 = pans[0]; t = float(part["t"])
+    pans, _b = M.panels(part); t = float(part["t"])
     for hg in part["hinges"]:
+        P0 = pans.get(int(hg.get("panel", 0)))
+        if P0 is None:
+            continue
         a2, b2 = P0.edge(hg["edge"])
         A = P0.world(a2); B = P0.world(b2)
         e = (B - A) / np.linalg.norm(B - A); o = np.cross(e, P0.N); n = P0.N * float(hg["side"])
@@ -1169,7 +1197,7 @@ def forms_fit(part, pid, new):
         if not _fits(H, pan.poly) or min(dist_to_border(q, pan.poly) for q in H) < 2 * t:
             return "form_edge"
         if any(_overlap2(H, K) for K in others + placed):
-            return "hole_overlap"
+            return "form_overlap"
         placed.append(H)
     return None
 

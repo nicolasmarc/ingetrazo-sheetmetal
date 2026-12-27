@@ -734,3 +734,26 @@ def test_panel_check_box_shows_and_hides_the_toolbar(win):
     assert not cb.isChecked()
     bar.show(); _pump(app, 0.05)
     assert cb.isChecked()
+
+
+def test_hinge_on_one_part_makes_its_leaf(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    p2, fid = ui.M.add_flange(ui.part_of(g), 0, 0, math.pi / 2, 0.06)
+    tool.commit(g, p2)
+    vp.scene.selection.clear(); vp.scene.selection.add(g)
+    panel.arm("hinge")
+    assert tool.mode == "hinge1"
+    pans, _b = ui.M.panels(ui.part_of(g)); fl = pans[fid]
+    near_top = fl.world(np.array([0.15, 0.055]))          # near the flange's far edge
+    gh = panel.ghost(near_top + fl.N, -fl.N)
+    assert gh and gh["ok"] and gh["lines"]
+    n0 = len(vp.scene.groups)
+    panel.pick(near_top + fl.N, -fl.N)
+    assert len(vp.scene.groups) == n0 + 1
+    leaf = vp.scene.groups[-1]
+    assert ui.part_of(leaf).get("hinges") and ui.part_of(g)["hinges"][0]["panel"] == fid
+    vp.history.undo(); _pump(app, 0.05)                    # one undo: leaf and hinge gone
+    assert len(vp.scene.groups) == n0 and not ui.part_of(g).get("hinges")
