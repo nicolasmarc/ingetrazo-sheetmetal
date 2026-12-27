@@ -290,6 +290,7 @@ class Tool:
         self._editor = None
         self.enabled = True
         self.mode = None          # "hole", "gusset", "rib": the next click places them
+        self.picked = []          # arrows chosen with Ctrl + click: dragged together
         self.ghost = None         # what that click would place: {"lines", "ok", "text"}
         self.ghost_at = None
 
@@ -322,6 +323,7 @@ class Tool:
         return out
 
     def commit_many(self, items):
+        items = [(g, self.finish(p)) for g, p in items]
         """Several parts changed in ONE undo step: ``items`` = ``[(group, part)]``."""
         if len(items) == 1:
             return self.commit(*items[0])
@@ -554,6 +556,22 @@ class Tool:
         ``value``: the base edge's move (pull on the base), the flange's straight
         length (pull on a flange, or a new fold), the bend angle (arc)."""
         why = None
+        if h["kind"] == "pull" and h.get("set"):
+            p = part
+            L, why = rules.clamp_length(part, value)
+            for pid, e in h["set"]:
+                if pid == 0:
+                    p = M.move_base_edge(p, e, value)
+                else:
+                    p = M.set_flange(p, pid, length=L)
+            if any(pid == 0 for pid, _e in h["set"]):
+                lens = [M.edge_length(p, 0, i) for i in range(len(p["base"]["poly"]))]
+                if min(lens) < rules.min_flange(part) or M._signed_area(p["base"]["poly"]) <= 0:
+                    return None, value, ("edge_min", rules.min_flange(part))
+            return p, (value if all(pid == 0 for pid, _e in h["set"]) else L), why
+        if h["kind"] == "fold" and h.get("set"):
+            L, why = rules.clamp_length(part, value)
+            return M.fold_set(part, h["set"], (h["pid"], h["edge"], h["sign"]), math.pi / 2, L), L, why
         if h["kind"] == "pull":
             if h["pid"] == 0:
                 p = part
@@ -631,7 +649,24 @@ class Tool:
             return True
         h = self.handle_at(ev.position())
         if h is None:
+            if self.picked:
+                self.picked = []; self.vp.update()
             return False
+        if h["kind"] in ("fold", "pull") and (ev.modifiers() & Qt.ControlModifier):
+            key = (h["kind"], h["pid"], h["edge"])
+            keys = [(x["kind"], x["pid"], x["edge"]) for x in self.picked]
+            self.picked = [x for x in self.picked if x["kind"] == h["kind"]]
+            if key in keys:
+                self.picked = [x for x in self.picked if (x["kind"], x["pid"], x["edge"]) != key]
+            else:
+                self.picked.append(h)
+            self.vp.update()
+            return True
+        chosen = [x for x in self.picked if x["kind"] == h["kind"]]
+        in_set = h["kind"] in ("fold", "pull") and any(
+            (x["pid"], x["edge"]) == (h["pid"], h["edge"]) for x in chosen)
+        if not in_set:
+            self.picked = []
         g = self.group()
         part = copy.deepcopy(part_of(g))
         self.close_editor()
@@ -663,6 +698,8 @@ class Tool:
                 dr["grab"] = 0.0                              # the length is measured from the edge
             if h["kind"] in ("fold", "pull"):
                 dr["h"] = dict(h, all=bool(ev.modifiers() & Qt.ShiftModifier))
+                if in_set and len(chosen) > 1:
+                    dr["h"]["set"] = [(x["pid"], x["edge"]) for x in chosen]
         self.message = None
         return True
 
@@ -685,7 +722,7 @@ class Tool:
                 self.hover = h
             return False
         from PySide6.QtCore import Qt
-        if self.drag["h"]["kind"] in ("fold", "pull"):        # Shift, any time: every edge / wall
+        if self.drag["h"]["kind"] in ("fold", "pull") and not self.drag["h"].get("set"):
             self.drag["h"] = dict(self.drag["h"], all=bool(ev.modifiers() & Qt.ShiftModifier))
         v = self._value(ev.position())
         if v is None:
@@ -700,6 +737,7 @@ class Tool:
             self.message = why
             self.vp.update()
             return
+        p = self.finish(p)
         dr["new"] = p; dr["value"] = shown
         if why is None:
             hits = M.collisions(p)
@@ -737,7 +775,18 @@ class Tool:
         self.vp.update()
         return True
 
+    def corner_mode(self):
+        try:
+            return self.panel.lip_corner.currentData() or "miter"
+        except Exception:                                    # noqa: BLE001
+            return "miter"
+
+    def finish(self, part):
+        """Every edit ends here: lips meeting in a corner get their cut."""
+        return M.auto_corners(part, self.corner_mode()) if part and part.get("kind") == "folded" else part
+
     def commit(self, group, part):
+        part = self.finish(part)
         cmd = make_edit_command(group, part)
         hist = self.vp.history
         if not hist.execute(cmd):
@@ -859,10 +908,17 @@ class Tool:
         p.setRenderHint(p.RenderHint.Antialiasing)
         if part.get("flat"):
             self._paint_flat_lines(g, part, p)
+        picks = {(x["kind"], x["pid"], x["edge"]) for x in self.picked}
         for h in self.handles(g):
             a, b, front = self._screen(h)
             if not front:
                 continue
+            if picks and (h.get("kind"), h.get("pid"), h.get("edge")) in picks:
+                q = b if b is not None else a
+                p.setPen(QPen(QColor("#ffffff"), 5)); p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QPointF(float(q[0]), float(q[1])), 11, 11)
+                p.setPen(QPen(QColor("#e8590c"), 2.5))
+                p.drawEllipse(QPointF(float(q[0]), float(q[1])), 11, 11)
             hot = self.hover is not None and self._same(h, self.hover)
             active = self.drag is not None and self._same(h, self.drag["h"])
             col = QColor("#e8590c") if (active and self.message) else QColor(h["color"])
@@ -1052,6 +1108,10 @@ class DragFilter:
             return tl.release(ev)
         if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
             k = ev.key()
+            if k == Qt.Key_Escape and tl.picked and tl.drag is None and tl.mode is None:
+                if t == QEvent.KeyPress:
+                    tl.picked = []; tl.vp.update()
+                ev.accept(); return True
             if k == Qt.Key_Escape and tl.mode is not None:
                 if t == QEvent.KeyPress:
                     tl.mode = None; tl.ghost = None; tl.panel.refresh(); tl.vp.update()
@@ -1349,12 +1409,11 @@ def make_panel(app):
             self.lip_corner = QComboBox()
             self.lip_corner.addItem(T("Mitred (bisector, 45° in a square corner)"), "miter")
             self.lip_corner.addItem(T("Butt joint"), "butt")
-            self.lip_corner.setToolTip(T("Shift + blue arrow on a wall's top, folded inward: how the lips "
-                                         "of two walls meet in a corner."))
+            self.lip_corner.setToolTip(T("Lips on two walls, folded inward, meeting over a corner: how they "
+                                         "are cut (done by itself after every change)."))
             i_ = self.lip_corner.findData(_QS().value("sheetmetal/lip_corner", "miter") or "miter")
             self.lip_corner.setCurrentIndex(i_ if i_ >= 0 else 0)
-            self.lip_corner.currentIndexChanged.connect(
-                lambda _i: _QS().setValue("sheetmetal/lip_corner", self.lip_corner.currentData()))
+            self.lip_corner.currentIndexChanged.connect(lambda _i: self._corner_changed())
             f.addRow(T("Inward lips in a corner"), self.lip_corner)
             tip = QLabel(T("A flange on the edge of a bend: the blue arrows near the far end of a "
                            "flange's side; it starts past the bend."))
@@ -1433,9 +1492,10 @@ def make_panel(app):
             note.setWordWrap(True); note.setStyleSheet("color:#666"); f.addRow(note)
 
             help_ = QLabel(T("Yellow arrow: pull or push an edge (on a flange's side: narrower or "
-                             "longer). Blue arrows: fold a flange. Shift: every edge at once (the base's "
-                             "edges, or the tops of all the walls), for the blue and the yellow arrows. "
-                             "Orange arc: bend angle. Green "
+                             "longer). Blue arrows: fold a flange. Ctrl + click on arrows: pick several "
+                             "edges, then drag one of them: they all follow (Esc: drop the picks). Shift: "
+                             "every edge at once. Lips meeting inside a corner are cut by themselves "
+                             "(Edges section: mitre or butt). Orange arc: bend angle. Green "
                              "square: scale. Purple square at a corner: click to close it (one way, "
                              "the other, open). After a drag, type a value. Delete over an arc: "
                              "remove that flange."))
@@ -2050,6 +2110,15 @@ def make_panel(app):
         def _say(self, text, bad=True):
             col = "#c0392b" if bad else "#1a7f4b"
             self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
+
+        def _corner_changed(self):
+            from PySide6.QtCore import QSettings
+            QSettings().setValue("sheetmetal/lip_corner", self.lip_corner.currentData())
+            items = [(g, part_of(g)) for g in self.tool.groups() if part_of(g).get("kind") == "folded"]
+            items = [(g, p) for g, p in items if M.auto_corners(p, self.lip_corner.currentData()) != p]
+            if items:
+                self.tool.commit_many(items)
+                self.refresh()
 
         def _rearm(self):
             if self.tool.mode in ("tabs", "hinge"):

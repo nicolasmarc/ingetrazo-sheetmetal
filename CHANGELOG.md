@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7 — not released
+
+FR : Ctrl + clic sur des flèches bleues ou jaunes pour choisir les bords à plier ou tirer ensemble (un, deux, trois…), entourés en orange ; on en tire un, tous suivent ; Échap ou clic dans le vide vide le choix. La coupe des retours intérieurs dans les angles se fait toute seule après chaque modification (ajout un par un, allongement, suppression), plus seulement avec Maj ; changer onglet / joint plat s'applique tout de suite à la pièce sélectionnée.
+
+EN: Ctrl + click on blue or yellow arrows picks the edges to fold or pull together (one, two, three…), ringed in orange; drag one, they all follow; Esc or a click in empty space drops the picks. Inward lips meeting in a corner are cut by themselves after every change (added one at a time, lengthened, removed), not only with Shift; switching mitre / butt applies at once to the selected part.
+
 ## 0.3.6 — not released
 
 FR : retours pliés vers l'intérieur (Maj + flèche bleue en haut d'un mur) coupés d'onglet dans les angles, selon la bissectrice de l'angle de la base (45° dans un angle droit), avec un jeu d'une demi-épaisseur ; « joint plat » reste au choix (Bords → Retours intérieurs dans un angle). Un bord peut avoir des bouts biais (`taper`).

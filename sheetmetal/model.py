@@ -734,3 +734,85 @@ def fold_all(part, pid, edge, angle, length, corner="miter"):
             g["ia"] = cut; g["ib"] = cut
     return p
 
+
+def _centre(part):
+    pans, _b = panels(part)
+    return np.mean([pans[0].world(q) for q in pans[0].poly], axis=0), pans
+
+
+def auto_corners(part, corner="miter"):
+    """Lips on the tops of two walls that meet over a corner of the base, both folded
+    inward, would cross: mitre them along the corner's bisector (``"miter"``) or shorten
+    one so they butt (``"butt"``). Runs after every edit, so a lip added, lengthened or
+    removed keeps its corners right. Lips with no neighbour lose the cut it gave them."""
+    if part.get("kind") != "folded" or not part.get("flanges"):
+        return part
+    p = copy.deepcopy(part)
+    try:
+        cen, pans = _centre(p)
+    except Exception:                                    # noqa: BLE001
+        return part
+    t = float(p["t"])
+    poly = np.asarray(p["base"]["poly"], float); nb = len(poly)
+    wall_on = {f["edge"]: f for f in children(p, 0)}
+    lips = {}
+    for e, w in wall_on.items():
+        for f in children(p, w["id"]):
+            if f["edge"] == 2 and f.get("kind") not in ("hem", "jog"):
+                pan = pans[f["id"]]
+                if float(pan.Y @ (cen - pan.O)) > 0:     # it heads inward, over the base
+                    lips[e] = f
+
+    def half_cot(v):
+        a = poly[v - 1] - poly[v]; b = poly[(v + 1) % nb] - poly[v]
+        ca = float(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b))
+        al = math.acos(max(-1.0, min(1.0, ca)))
+        return 1.0 / math.tan(al / 2) if al > 1e-6 else 0.0
+
+    touched = set()
+    for e, f in lips.items():
+        L = float(f["length"])
+        nxt = lips.get((e + 1) % nb)                     # over vertex e + 1: the lip's X = 0 end
+        prv = lips.get((e - 1) % nb)                     # over vertex e: its far end
+        ta = tb = 0.0; ia = ib = 0.0
+        if corner == "miter":
+            if nxt is not None and nxt is not f:
+                ta = L * half_cot((e + 1) % nb); ib = t / 2
+            if prv is not None and prv is not f:
+                tb = L * half_cot(e); ia = t / 2
+        else:
+            if prv is not None and prv is not f:         # this lip gives way at vertex e
+                ia = float(prv.get("r", p["r"])) + t / 2 + float(prv["length"]) + t
+        if ta or tb or ia or ib or f.get("auto_corner"):
+            f["taper"] = [ta, tb]; f["ia"] = ia; f["ib"] = ib
+            f["auto_corner"] = bool(ta or tb or ia or ib)
+            touched.add(f["id"])
+    for f in p["flanges"]:                               # lips no longer in a corner
+        if f.get("auto_corner") and f["id"] not in touched:
+            f["taper"] = [0.0, 0.0]; f["ia"] = 0.0; f["ib"] = 0.0; f["auto_corner"] = False
+    return p
+
+
+def fold_set(part, items, picked, angle, length):
+    """Fold several chosen edges at once: ``items`` = ``[(pid, edge)]``, the one dragged
+    ``picked`` = ``(pid, edge, sign)``. Base edges fold the same way; flange edges fold to
+    the same side of the box (inward or outward) as the one dragged."""
+    cen, pans = _centre(part)
+    pid0, e0, sign0 = picked
+    inward0 = None
+    if pid0 != 0:
+        pan = pans[pid0]
+        inward0 = float((pan.N * sign0) @ (cen - pan.O)) > 0
+    p = part
+    for pid, e in items:
+        if e not in free_edges(p, pid):
+            continue
+        if pid == 0 or inward0 is None:
+            s = sign0
+        else:
+            pan = pans[pid]
+            toward = 1.0 if float(pan.N @ (cen - pan.O)) > 0 else -1.0
+            s = toward if inward0 else -toward
+        p, _f = add_flange_auto(p, pid, e, s * abs(angle), length)
+    return p
+

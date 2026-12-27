@@ -87,10 +87,10 @@ FR = {
     "Starting values: set them to your press brake and tools.":
         "Valeurs de départ : règle-les selon ta presse plieuse et tes outils.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange. Shift: every edge at once (the base's edges, or the tops of all the walls), for the blue and the yellow arrows. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange. Ctrl + click on arrows: pick several edges, then drag one of them: they all follow (Esc: drop the picks). Shift: every edge at once. Lips meeting inside a corner are cut by themselves (Edges section: mitre or butt). Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flèche jaune : tirer ou pousser un côté (sur le côté d'un bord : plus étroit ou plus long). "
-        "Flèches bleues : plier un bord. Maj enfoncée, flèches bleues ou jaunes : tous les bords d'un coup (les côtés de la base, ou le haut de tous les murs). Arc orange : angle de pliage. Carré vert : échelle. Carré "
+        "Flèches bleues : plier un bord. Ctrl + clic sur des flèches : choisir plusieurs bords, puis en tirer un : tous suivent (Échap : vider le choix). Maj : tous les bords d'un coup. Les retours qui se rejoignent dans un angle intérieur sont coupés tout seuls (section Bords : onglet ou joint plat). Arc orange : angle de pliage. Carré vert : échelle. Carré "
         "violet dans un angle : clic pour le fermer (dans un sens, dans l'autre, ouvert). Après un "
         "glisser, tape une valeur. Suppr sur un arc : enlever ce bord.",
     "Sheet {t}": "Tôle {t}",
@@ -301,7 +301,7 @@ FR = {
     '{n} louvres or embosses': '{n} ouïes ou emboutis',
     'Mitred (bisector, 45° in a square corner)': "Coupe d'onglet (bissectrice, 45° dans un angle droit)",
     'Butt joint': 'Joint plat',
-    "Shift + blue arrow on a wall's top, folded inward: how the lips of two walls meet in a corner.": "Maj + flèche bleue en haut d'un mur, plié vers l'intérieur : comment les retours de deux murs se rejoignent dans un angle.",
+    "Lips on two walls, folded inward, meeting over a corner: how they are cut (done by itself after every change).": "Retours de deux murs, pliés vers l'intérieur, qui se rejoignent dans un angle : comment ils sont coupés (fait tout seul après chaque changement).",
     'Inward lips in a corner': 'Retours intérieurs dans un angle',
 }
 
@@ -349,10 +349,10 @@ ES = {
     "Starting values: set them to your press brake and tools.":
         "Valores iniciales: ajústalos a tu plegadora y tus herramientas.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange. Shift: every edge at once (the base's edges, or the tops of all the walls), for the blue and the yellow arrows. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange. Ctrl + click on arrows: pick several edges, then drag one of them: they all follow (Esc: drop the picks). Shift: every edge at once. Lips meeting inside a corner are cut by themselves (Edges section: mitre or butt). Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flecha amarilla: tirar o empujar un lado (en el lado de una pestaña: más estrecha o más "
-        "larga). Flechas azules: doblar una pestaña. Con Mayús, flechas azules o amarillas: todos los bordes a la vez (los lados de la base, o la parte alta de todas las paredes). Arco naranja: ángulo de doblez. Cuadrado verde: "
+        "larga). Flechas azules: doblar una pestaña. Ctrl + clic en flechas: elegir varios bordes y luego arrastrar uno: todos siguen (Esc: vaciar la elección). Mayús: todos los bordes a la vez. Las pestañas que se juntan en una esquina interior se cortan solas (sección Bordes: inglete o a tope). Arco naranja: ángulo de doblez. Cuadrado verde: "
         "escala. Cuadrado violeta en una esquina: clic para cerrarla (en un sentido, en el otro, "
         "abierta). Tras arrastrar, escribe un valor. Supr sobre un arco: quitar esa pestaña.",
     "Sheet {t}": "Chapa {t}",
@@ -563,7 +563,7 @@ ES = {
     '{n} louvres or embosses': '{n} persianas o embutidos',
     'Mitred (bisector, 45° in a square corner)': 'Inglete (bisectriz, 45° en una esquina recta)',
     'Butt joint': 'Junta a tope',
-    "Shift + blue arrow on a wall's top, folded inward: how the lips of two walls meet in a corner.": 'Mayús + flecha azul en lo alto de una pared, doblada hacia dentro: cómo se juntan las pestañas de dos paredes en una esquina.',
+    "Lips on two walls, folded inward, meeting over a corner: how they are cut (done by itself after every change).": 'Pestañas de dos paredes, dobladas hacia dentro, que se juntan en una esquina: cómo se cortan (se hace solo tras cada cambio).',
     'Inward lips in a corner': 'Pestañas interiores en una esquina',
 }
 

@@ -635,3 +635,60 @@ def test_shift_on_the_yellow_arrows(win):
     fold = [x for x in tool.handles(g) if x["kind"] == "fold" and x["pid"] != 0 and x["edge"] == 2][0]
     p, _L, _w = tool.apply(ui.part_of(g), dict(fold, all=True), 0.015)
     assert len(p["flanges"]) == 8 and ui.M.collisions(p) == []
+
+
+def _mouse(app, vp, kind, pos, mods=None, button=None):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    t = {"press": QEvent.MouseButtonPress, "move": QEvent.MouseMove, "release": QEvent.MouseButtonRelease}[kind]
+    b = Qt.LeftButton if kind != "move" else Qt.NoButton
+    bs = Qt.LeftButton if kind in ("press", "move") else Qt.NoButton
+    QApplication.sendEvent(vp, QMouseEvent(t, QPointF(*pos), vp.mapToGlobal(QPointF(*pos)), b, bs,
+                                           mods if mods is not None else Qt.NoModifier))
+    _pump(app, 0.02)
+
+
+def test_ctrl_click_picks_edges_and_lips_cut_themselves(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    folds = [h for h in tool.handles(g) if h["kind"] == "fold" and h["sign"] > 0]
+    assert len(folds) == 4
+    # Ctrl + click three of the four blue arrows, then drag one of them
+    for h in folds[:3]:
+        a, b, _f = tool._screen(h)
+        _mouse(app, vp, "press", b, Qt.ControlModifier); _mouse(app, vp, "release", b, Qt.ControlModifier)
+    assert len(tool.picked) == 3
+    vp.repaint(); _pump(app, 0.05)
+    a, b, _f = tool._screen(folds[0])
+    _mouse(app, vp, "press", b)
+    d = b - a
+    for k in range(1, 6):
+        _mouse(app, vp, "move", b + d * (0.8 * k))
+    _mouse(app, vp, "release", b + d * 4)
+    part = ui.part_of(g)
+    assert len(part["flanges"]) == 3
+    assert len({round(f["length"], 9) for f in part["flanges"]}) == 1
+    # every wall, then lips added one at a time, inward: no crossing at any step
+    vp.history.undo(); _pump(app, 0.05)
+    panel.lip_corner.setCurrentIndex(0)
+    box = ui.M.fold_all(ui.part_of(g), 0, 0, math.pi / 2, 0.06)
+    tool.commit(g, box)
+    pans, _b = ui.M.panels(ui.part_of(g))
+    cen = np.mean([pans[0].world(q) for q in pans[0].poly], axis=0)
+    for f in list(ui.part_of(g)["flanges"])[:4]:
+        cur = ui.part_of(g); pans, _b = ui.M.panels(cur)
+        s = 1.0 if float(pans[f["id"]].N @ (cen - pans[f["id"]].O)) > 0 else -1.0
+        p2, _fid = ui.M.add_flange_auto(cur, f["id"], 2, s * math.pi / 2, 0.025)
+        tool.commit(g, p2)
+        assert ui.M.collisions(ui.part_of(g)) == []
+    assert all(f.get("taper") and max(f["taper"]) > 0 for f in ui.part_of(g)["flanges"][4:])
+    vp.scene.selection.clear(); vp.scene.selection.add(g)
+    panel.lip_corner.setCurrentIndex(1)                     # butt: applied at once
+    assert all(max(f.get("taper", [0, 0])) == 0 for f in ui.part_of(g)["flanges"][4:])
+    assert ui.M.collisions(ui.part_of(g)) == []
+    panel.lip_corner.setCurrentIndex(0)
