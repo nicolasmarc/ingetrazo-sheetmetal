@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.12
+
+- FR : cotes de placement saisissables pour les perçages, lumières, ouïes et emboutis (tôle pliée et tôle faite de faces) : pendant l'aperçu, taper une valeur (unité du document), Tab pour passer d'une cote à l'autre (← → ↓ ↑), Entrée pour la fixer, Entrée encore pour poser ; on peut aussi cliquer une cote dans l'étiquette. L'aperçu se fige dès la saisie ; Échap annule la saisie. Les cotes d'une rangée vont au centre de l'élément le plus proche du bord.
+- EN: typed placement dimensions for holes, slots, louvres and embosses (folded sheets and sheets made from faces): while previewing, type a value (document unit), Tab to the next dimension (← → ↓ ↑), Enter to fix it, Enter again to place; a dimension in the label can also be clicked. The preview freezes while typing; Esc drops what was typed. A row's dimensions go to the centre of its feature nearest each side.
+
 ## 0.3.11 — not released
 
 FR : intitulés des angles de pli du DXF sans valeurs d'exemple : « Angle signé (moins = vers le bas) », « Angle + HAUT / BAS ».

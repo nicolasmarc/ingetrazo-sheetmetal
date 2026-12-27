@@ -293,6 +293,10 @@ class Tool:
         self.picked = []          # arrows chosen with Ctrl + click: dragged together
         self.ghost = None         # what that click would place: {"lines", "ok", "text"}
         self.ghost_at = None
+        # typed placement dimensions: the one being typed (0 ←, 1 →, 2 ↓, 3 ↑), the digits,
+        # the distances fixed so far ({axis: (side, metres)}), the ray the preview froze on
+        self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
+        self._dim_rects = []
 
     # ---- the part under the tool
     @property
@@ -640,10 +644,22 @@ class Tool:
         if ev.button() != Qt.LeftButton:
             return False
         if self.mode is not None:
-            o, u = self._ray(ev.position())
-            if o is None:
-                return False
+            x, y = float(ev.position().x()), float(ev.position().y())
+            for k, x0, y0, x1, y1 in self._dim_rects:
+                if x0 <= x <= x1 and y0 <= y <= y1:       # a dimension of the label: type it
+                    self.dims["target"] = k; self.dims["buf"] = ""
+                    if self.dims["frozen"] is None:
+                        self.dims["frozen"] = getattr(self, "last_ray", None)
+                    self.vp.update()
+                    return True
+            if self.dims["frozen"] is not None:            # placed where the dimensions say
+                o, u = self.dims["frozen"]
+            else:
+                o, u = self._ray(ev.position())
+                if o is None:
+                    return False
             self.panel.pick(np.asarray(o, float), np.asarray(u, float))
+            self.end_dims()
             self.ghost = None
             self.vp.update()
             return True
@@ -705,9 +721,12 @@ class Tool:
 
     def move(self, ev):
         if self.mode is not None:
+            if self.dims["frozen"] is not None:               # typing: the preview stays put
+                return False
             o, u = self._ray(ev.position())
+            self.last_ray = (np.asarray(o, float), np.asarray(u, float)) if o is not None else None
             try:
-                self.ghost = self.panel.ghost(np.asarray(o, float), np.asarray(u, float)) if o is not None else None
+                self.ghost = self.panel.ghost(*self.last_ray) if o is not None else None
             except Exception:                                # noqa: BLE001 — a preview never breaks the tool
                 self.ghost = None
             self.ghost_at = (float(ev.position().x()), float(ev.position().y()))
@@ -774,6 +793,67 @@ class Tool:
         self.message = None
         self.vp.update()
         return True
+
+    DIM_MODES = ("hole", "form")
+
+    def end_dims(self):
+        self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
+        self._dim_rects = []
+
+    def refresh_ghost(self):
+        ray = self.dims["frozen"] or getattr(self, "last_ray", None)
+        if ray is None:
+            return
+        try:
+            self.ghost = self.panel.ghost(*ray)
+        except Exception:                                    # noqa: BLE001
+            self.ghost = None
+        self.vp.update()
+
+    def dim_key(self, ev):
+        """Typing a placement dimension: digits, Tab to the next one, Enter to fix it (Enter
+        again, nothing typed: place), Backspace, Esc to drop what was typed. True if used."""
+        from PySide6.QtCore import Qt
+        if self.mode not in self.DIM_MODES or not (self.ghost and self.ghost.get("dims")):
+            return False
+        d = self.dims
+        k = ev.key(); txt = ev.text()
+        if k in (Qt.Key_Tab, Qt.Key_Backtab):
+            if d["frozen"] is None:
+                d["frozen"] = getattr(self, "last_ray", None)
+            d["target"] = (d["target"] + (3 if k == Qt.Key_Backtab else 1)) % 4
+            d["buf"] = ""
+            self.vp.update(); return True
+        if txt and (txt.isdigit() or txt in ".,-"):
+            if d["frozen"] is None:
+                d["frozen"] = getattr(self, "last_ray", None)
+            d["buf"] += "." if txt == "," else txt
+            self.vp.update(); return True
+        if k == Qt.Key_Backspace and d["buf"]:
+            d["buf"] = d["buf"][:-1]; self.vp.update(); return True
+        if k in (Qt.Key_Return, Qt.Key_Enter):
+            if d["buf"]:
+                try:
+                    v = from_number(float(d["buf"]), doc_unit())
+                except ValueError:
+                    d["buf"] = ""; self.vp.update(); return True
+                axis = 0 if d["target"] < 2 else 1
+                d["locks"][axis] = ("lo" if d["target"] % 2 == 0 else "hi", v)
+                d["buf"] = ""
+                d["target"] = (d["target"] + 2) % 4         # on to the other direction
+                self.refresh_ghost()
+                return True
+            if d["frozen"] is not None or d["locks"]:
+                ray = d["frozen"] or getattr(self, "last_ray", None)
+                if ray is not None:
+                    self.panel.pick(*ray)
+                self.end_dims(); self.ghost = None; self.vp.update()
+                return True
+            return False
+        if k == Qt.Key_Escape and (d["buf"] or d["locks"] or d["frozen"] is not None):
+            self.end_dims(); self.refresh_ghost()
+            return True
+        return False
 
     def corner_mode(self):
         try:
@@ -881,6 +961,23 @@ class Tool:
             p.setPen(pen); p.setBrush(fill if gh.get("fill", True) else Qt.NoBrush)
             p.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in q]))
         txt = gh.get("text")
+        dims = gh.get("dims")
+        self._dim_rects = []
+        if dims is not None:
+            d = self.dims
+            parts = []
+            for k, (arrow, val) in enumerate(zip(("←", "→", "↓", "↑"), dims)):
+                axis = 0 if k < 2 else 1
+                lock = d["locks"].get(axis)
+                fixed = lock is not None and lock[0] == ("lo" if k % 2 == 0 else "hi")
+                if k == d["target"] and d["buf"]:
+                    s_ = f"{arrow} {d['buf']}▏"
+                else:
+                    s_ = f"{arrow} {fmt_len(val)}" + (" ■" if fixed else "")
+                parts.append((k, s_, k == d["target"] and (d["frozen"] is not None or d["buf"])))
+            gh = dict(gh); gh["_parts"] = parts
+            hint = T("Type a dimension · Tab: next · Enter: fix it, Enter again: place")
+            txt = (txt or "") + "\n" + "\u2003" * 0 + "{dims}" + "\n" + hint
         if txt and not self.ghost_at and gh.get("lines"):
             q, f = self.px([np.mean(np.asarray(gh["lines"][0], float), axis=0)])
             if f.all():
@@ -888,14 +985,31 @@ class Tool:
         if txt and self.ghost_at:
             f = QFont(); f.setPointSize(10); p.setFont(f); fm = p.fontMetrics()
             lines = txt.split("\n")
-            w = max(fm.horizontalAdvance(x) for x in lines) + 16; h = 18 * len(lines) + 8
+            seg_w = sum(fm.horizontalAdvance(sg) + 14 for _k, sg, _a in gh.get("_parts", [])) if gh.get("_parts") else 0
+            w = max([fm.horizontalAdvance(x) for x in lines if x != "{dims}"] + [seg_w]) + 16
+            h = 18 * len(lines) + 8
             x0 = min(self.ghost_at[0] + 18, self.vp.width() - w - 6)
             y0 = min(self.ghost_at[1] + 18, self.vp.height() - h - 6)
             r = QRectF(max(x0, 6), max(y0, 6), w, h)
             p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 235)); p.drawRoundedRect(r, 5, 5)
             p.setPen(col)
             for k, x in enumerate(lines):
-                p.drawText(QPointF(r.left() + 8, r.top() + 18 + 18 * k), x)
+                yb = r.top() + 18 + 18 * k
+                if x == "{dims}" and gh.get("_parts"):
+                    xx = r.left() + 8
+                    for kk, seg, active in gh["_parts"]:
+                        wseg = fm.horizontalAdvance(seg)
+                        box = QRectF(xx - 3, yb - 14, wseg + 6, 18)
+                        if active:
+                            p.setPen(Qt.NoPen); p.setBrush(QColor(col.red(), col.green(), col.blue(), 45))
+                            p.drawRoundedRect(box, 3, 3)
+                        p.setPen(col); p.drawText(QPointF(xx, yb), seg)
+                        self._dim_rects.append((kk, box.left(), box.top(), box.right(), box.bottom()))
+                        xx += wseg + 14
+                    continue
+                if gh.get("_parts") and k == len(lines) - 1:
+                    p.setPen(QColor(110, 110, 110))
+                p.drawText(QPointF(r.left() + 8, yb), x)
 
     def paint(self, vp, p):
         from PySide6.QtCore import QPointF, QRectF, Qt
@@ -1110,13 +1224,22 @@ class DragFilter:
             return tl.release(ev)
         if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
             k = ev.key()
+            if tl.mode in tl.DIM_MODES and tl.ghost and tl.ghost.get("dims"):
+                if t == QEvent.ShortcutOverride:
+                    if (ev.text() and (ev.text().isdigit() or ev.text() in ".,-")) or k in (
+                            Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) \
+                            or (k == Qt.Key_Escape and (tl.dims["buf"] or tl.dims["locks"]
+                                                       or tl.dims["frozen"] is not None)):
+                        ev.accept(); return True
+                elif tl.dim_key(ev):
+                    ev.accept(); return True
             if k == Qt.Key_Escape and tl.picked and tl.drag is None and tl.mode is None:
                 if t == QEvent.KeyPress:
                     tl.picked = []; tl.vp.update()
                 ev.accept(); return True
             if k == Qt.Key_Escape and tl.mode is not None:
                 if t == QEvent.KeyPress:
-                    tl.mode = None; tl.ghost = None; tl.panel.refresh(); tl.vp.update()
+                    tl.mode = None; tl.ghost = None; tl.end_dims(); tl.panel.refresh(); tl.vp.update()
                 ev.accept(); return True
             if k == Qt.Key_Escape and tl.drag is not None:
                 if t == QEvent.KeyPress:
@@ -2073,6 +2196,7 @@ def make_panel(app):
             """The next click on a sheet part in the model places holes, gussets or ribs; for
             tabs and hinges (between the two selected parts) the preview shows at once and a
             click in the model applies it."""
+            self.tool.end_dims()
             if mode == "hinge" and len([g for g in self.tool.groups()
                                         if part_of(g).get("kind") == "folded"]) != 2:
                 mode = "hinge1"                              # one part: hinge on an edge + a new leaf
@@ -2279,13 +2403,21 @@ def make_panel(app):
 
         SNAP = 0.005          # hole rows snap to the face's middle, and to round distances
 
-        def _snap_row(self, pan, c, ax):
-            """Snap a row's centre in a panel: to the panel's middle when near, else its
-            distance to the nearest side to a round value. Returns (centre, distances)."""
-            P = np.asarray(pan.poly, float)
-            lo, hi = P.min(0), P.max(0)
+        def _snap_row(self, pan, c, ax, n=1, pitch=0.0):
+            """Snap a row's centre in a panel (or any 2D outline): a typed dimension wins;
+            else to the panel's middle when near, else its distance to the nearest side to a
+            round value. The distances go to the centre of the row's end feature nearest each
+            side. Returns (row centre, distances ← → ↓ ↑)."""
+            P = np.asarray(pan.poly if hasattr(pan, "poly") else pan, float)
+            half = (max(int(n), 1) - 1) * float(pitch) / 2 * np.abs(np.asarray(ax, float))
+            lo, hi = P.min(0) + half, P.max(0) - half
             c = np.array(c, float)
+            locks = self.tool.dims["locks"]
             for k in (0, 1):
+                if k in locks:
+                    side, v = locks[k]
+                    c[k] = lo[k] + v if side == "lo" else hi[k] - v
+                    continue
                 mid = (lo[k] + hi[k]) / 2
                 if abs(c[k] - mid) < 0.04 * (hi[k] - lo[k]):
                     c[k] = mid
@@ -2314,14 +2446,13 @@ def make_panel(app):
                 pans, _b = M.panels(part)
                 pan = pans[pid]
                 ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pan.poly))
-                c, dist = self._snap_row(pan, h[2], ax)
+                c, dist = self._snap_row(pan, h[2], ax, self.hn.value(), self.hp.metres())
                 holes = make(tuple(c), ax)
                 out.update(pid=pid, holes=holes, why=FT.holes_fit(part, pid, holes))
                 side = 1.0 if float(np.asarray(D) @ pan.N) < 0 else -1.0
                 lift = pan.N * side * (float(part["t"]) / 2 + 1e-4)
                 out["lines"] = [[pan.world(q) + lift for q in FT.hole_outline(x)] for x in holes]
-                out["text"] = spec + "\n" + "← {a}  → {b}   ↓ {c}  ↑ {d}".format(
-                    a=fmt_len(dist[0]), b=fmt_len(dist[1]), c=fmt_len(dist[2]), d=fmt_len(dist[3]))
+                out["text"] = spec; out["dims"] = dist
                 return out
             pt = np.asarray(h[2], float)
             if part["kind"] == "loft":
@@ -2358,8 +2489,13 @@ def make_panel(app):
                        key=lambda e: float(np.linalg.norm(P3[e[0]] - P3[e[1]])))
             d3 = P3[best[1]] - P3[best[0]]
             ax2 = np.array([float(d3 @ X), float(d3 @ Y)]); ax2 = ax2 / max(np.linalg.norm(ax2), 1e-18)
-            c2 = (float((pt - a0) @ X), float((pt - a0) @ Y))
-            holes = make(c2, ax2)
+            reg2 = [(float((P3[v] - a0) @ X), float((P3[v] - a0) @ Y))
+                    for v in sorted({v for r_ in region for v in tris[r_]})]
+            c2, dist = self._snap_row(reg2, (float((pt - a0) @ X), float((pt - a0) @ Y)), ax2,
+                                      self.hn.value(), self.hp.metres())
+            pt = a0 + c2[0] * X + c2[1] * Y
+            holes = make(tuple(c2), ax2)
+            out["dims"] = dist
             side = 1.0 if float(np.asarray(D) @ n0) < 0 else -1.0
             lift = n0 * side * (float(part["t"]) / 2 + 1e-4)
             out["lines"] = [[a0 + q[0] * X + q[1] * Y + lift for q in FT.hole_outline(x)] for x in holes]
@@ -2381,7 +2517,7 @@ def make_panel(app):
                 new = copy.deepcopy(part); new["holes"] = list(part.get("holes", [])) + plan["holes"]
                 self.tool.commit(g, new)
             else:
-                pt = plan["point"]; make = self._hole_list()
+                pt = plan["point"]; make = self._hole_list()          # snapped / typed centre
 
                 def outlines(a, X, Y, border):
                     c = (float((pt - a) @ X), float((pt - a) @ Y))
@@ -2496,7 +2632,7 @@ def make_panel(app):
             pid = h[1]
             pans, _b = M.panels(part); pan = pans[pid]
             ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pan.poly))
-            c, dist = self._snap_row(pan, h[2], ax)
+            c, dist = self._snap_row(pan, h[2], ax, self.fm_n.value(), self.fm_p.metres())
             kind = self.fm_kind.currentData()
             side = 1.0 if float(np.asarray(D) @ pan.N) < 0 else -1.0
             forms = []
@@ -2512,9 +2648,9 @@ def make_panel(app):
             lift = pan.N * side * (float(part["t"]) / 2 + 1e-4)
             lines = [[pan.world(q) + lift for q in FT.form_outline(fm)] for fm in forms]
             names = {"louvre": T("Louvre"), "emboss_round": T("Round emboss"), "emboss_rect": T("Rectangular emboss")}
-            text = names[kind] + f" ×{len(forms)}\n" + "← {a}  → {b}   ↓ {c}  ↑ {d}".format(
-                a=fmt_len(dist[0]), b=fmt_len(dist[1]), c=fmt_len(dist[2]), d=fmt_len(dist[3]))
-            return {"group": g, "part": part, "forms": forms, "why": why, "lines": lines, "text": text}
+            text = names[kind] + f" ×{len(forms)}"
+            return {"group": g, "part": part, "forms": forms, "why": why, "lines": lines, "text": text,
+                    "dims": dist}
 
         def clear_forms(self):
             items = []
@@ -2539,7 +2675,8 @@ def make_panel(app):
                 text = plan["text"]
                 if plan["why"]:
                     text += "\n" + Tool.reason_text((plan["why"], None))
-                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": text}
+                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": text,
+                        "dims": plan.get("dims")}
             if mode == "hinge1":
                 plan = self._plan_hinge1(O, D)
                 if plan is None:
@@ -2557,7 +2694,8 @@ def make_panel(app):
                 if plan is None:
                     return None
                 txt = plan["text"] + ("\n" + Tool.reason_text((plan["why"], None)) if plan["why"] else "")
-                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": txt}
+                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": txt,
+                        "dims": plan.get("dims")}
             hit = self._hit(O, D, ("folded",))
             if hit is None:
                 return None

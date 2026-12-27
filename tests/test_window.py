@@ -493,7 +493,7 @@ def test_preview_follows_the_cursor_before_the_click(win):
     panel.hd.set_metres(0.01); panel.hn.setValue(3); panel.hp.set_metres(0.04)
     panel.arm("hole"); hover(pos)
     gh = tool.ghost
-    assert gh and gh["ok"] and len(gh["lines"]) == 3 and "←" in gh["text"]
+    assert gh and gh["ok"] and len(gh["lines"]) == 3 and len(gh["dims"]) == 4
     vp.repaint(); _pump(app, 0.05)                                   # the preview paints
     # it snaps to the middle of the plate
     plan = panel._plan_holes(*[np.asarray(x, float) for x in tool._ray(QPointF(*pos))])
@@ -757,3 +757,77 @@ def test_hinge_on_one_part_makes_its_leaf(win):
     assert ui.part_of(leaf).get("hinges") and ui.part_of(g)["hinges"][0]["panel"] == fid
     vp.history.undo(); _pump(app, 0.05)                    # one undo: leaf and hinge gone
     assert len(vp.scene.groups) == n0 and not ui.part_of(g).get("hinges")
+
+
+def _key(app, vp, key, text=""):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    for t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+        QApplication.sendEvent(vp, QKeyEvent(t, key, Qt.NoModifier, text))
+    _pump(app, 0.02)
+
+
+def test_typed_placement_dimensions(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    b = ui.part_of(g)["base"]
+    O = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+    panel.hd.set_metres(0.01); panel.hn.setValue(1)
+    panel.arm("hole")
+    pos = tool.px([O + 0.21 * u + 0.13 * v])[0][0]
+    _mouse(app, vp, "move", pos)
+    assert tool.ghost and tool.ghost.get("dims") is not None
+    unit = ui.doc_unit()
+    typed = lambda m: f"{ui.to_number(m, unit):g}"                      # noqa: E731
+
+    def type_text(s):
+        for ch in s:
+            _key(app, vp, Qt.Key_0 + int(ch) if ch.isdigit() else Qt.Key_Period, ch)
+    # ← 40 mm, Enter; then ↓ 25 mm (the target moves on to the other axis), Enter
+    type_text(typed(0.04)); assert tool.dims["frozen"] is not None
+    _key(app, vp, Qt.Key_Return)
+    _mouse(app, vp, "move", (pos[0] + 80, pos[1] + 40))                 # the preview stays put
+    type_text(typed(0.025)); _key(app, vp, Qt.Key_Return)
+    from PySide6.QtGui import QImage, QPainter
+    img = QImage(vp.width() or 800, vp.height() or 600, QImage.Format_ARGB32); img.fill(0)
+    painter = QPainter(img); tool.paint(vp, painter); painter.end()
+    assert len(tool._dim_rects) == 4                                    # the label's dimensions are clickable
+    k, x0, y0, x1, y1 = tool._dim_rects[3]
+    _mouse(app, vp, "press", ((x0 + x1) / 2, (y0 + y1) / 2)); _mouse(app, vp, "release", ((x0 + x1) / 2, (y0 + y1) / 2))
+    assert tool.dims["target"] == 3 and tool.mode == "hole"            # clicked ↑: typing it, nothing placed
+    _key(app, vp, Qt.Key_Tab); _key(app, vp, Qt.Key_Tab); _key(app, vp, Qt.Key_Tab)  # back to ↓
+    dims = tool.ghost["dims"]
+    assert dims[0] == pytest.approx(0.04) and dims[2] == pytest.approx(0.025)
+    _key(app, vp, Qt.Key_Return)                                        # Enter again: place
+    hs = ui.part_of(g).get("holes", [])
+    assert len(hs) == 1 and hs[0]["c"] == pytest.approx([0.04, 0.025])
+    assert tool.mode is None
+    # Tab picks the dimension from the right side
+    panel.arm("hole"); _mouse(app, vp, "move", pos)
+    _key(app, vp, Qt.Key_Tab); assert tool.dims["target"] == 1
+    type_text(typed(0.05)); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    hs = ui.part_of(g)["holes"]
+    assert len(hs) == 2 and hs[1]["c"][0] == pytest.approx(0.3 - 0.05)
+
+
+def test_typed_dimension_row_ends(win):
+    """With a row, a typed distance goes to the nearest hole's centre."""
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    b = ui.part_of(g)["base"]; O = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+    panel.hd.set_metres(0.01); panel.hn.setValue(3); panel.hp.set_metres(0.04)
+    panel.arm("hole"); _mouse(app, vp, "move", tool.px([O + 0.15 * u + 0.1 * v])[0][0])
+    for ch in f"{ui.to_number(0.03, ui.doc_unit()):g}":
+        _key(app, vp, Qt.Key_0 + int(ch) if ch.isdigit() else Qt.Key_Period, ch)
+    _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    xs = sorted(h["c"][0] for h in ui.part_of(g)["holes"])
+    assert len(xs) == 3 and xs[0] == pytest.approx(0.03)

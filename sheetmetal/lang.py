@@ -318,6 +318,7 @@ FR = {
     'One part selected: the hinge goes on the edge you click and a new leaf this wide is made beyond it.': 'Une seule pièce sélectionnée : la charnière va sur le bord cliqué et une nouvelle aile de cette largeur est créée en face.',
     'New leaf width': 'Largeur de la nouvelle aile',
     'Hinge: 2 plates selected, or click an edge': 'Charnière : 2 plaques sélectionnées, ou clic sur un bord',
+    'Type a dimension · Tab: next · Enter: fix it, Enter again: place': 'Tape une cote · Tab : suivante · Entrée : la fixer, Entrée encore : poser',
 }
 
 ES = {
@@ -595,6 +596,7 @@ ES = {
     'One part selected: the hinge goes on the edge you click and a new leaf this wide is made beyond it.': 'Una sola pieza seleccionada: la bisagra va en el borde pulsado y se crea enfrente una hoja de este ancho.',
     'New leaf width': 'Ancho de la nueva hoja',
     'Hinge: 2 plates selected, or click an edge': 'Bisagra: 2 placas seleccionadas, o clic en un borde',
+    'Type a dimension · Tab: next · Enter: fix it, Enter again: place': 'Escribe una cota · Tab: siguiente · Intro: fijarla, Intro otra vez: colocar',
 }
 
 TABLES = {"fr": FR, "es": ES}
