@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Nicolas Marc and IngeTrazo contributors.
+"""Unfold a sheet drawn as a plain surface (faces from any tool) and make it a sheet part.
+
+Pure Python + numpy (no Qt).
+
+The faces are triangulated and laid flat one after the other across their shared
+edges, from the largest face outwards (a breadth-first tree): each triangle keeps its
+exact shape. Where the surface is not developable, the triangles that meet across an
+edge NOT used by the tree no longer agree; that disagreement is the stretch reported.
+Edges where the surface folds sharply are its bend lines.
+
+The part dict (``ext["sheetmetal"]``):
+
+    {"v": 1, "kind": "surface", "t": 0.002, "material": "steel", "k": 0.44,
+     "r": 0.002, "flat": False, "points": [[x, y, z], ...], "tris": [[i, j, k], ...]}
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+
+from . import rules
+
+BEND_DEG = 20.0          # a fold sharper than this is a bend line; gentler: a rolled zone
+
+
+def weld(polygons, tol=1e-7):
+    """``(points (V, 3), triangles)`` from 3D polygons (planar fans), equal points welded."""
+    pts = []; key = {}; tris = []
+
+    def vid(p):
+        k = tuple(np.round(np.asarray(p, float) / tol).astype(np.int64))
+        if k not in key:
+            key[k] = len(pts); pts.append(np.asarray(p, float))
+        return key[k]
+
+    for poly in polygons:
+        ids = [vid(p) for p in poly]
+        ids = [i for k_, i in enumerate(ids) if i != ids[k_ - 1]]
+        for j in range(1, len(ids) - 1):
+            tri = (ids[0], ids[j], ids[j + 1])
+            if len(set(tri)) == 3:
+                tris.append(tri)
+    return np.array(pts), tris
+
+
+def new_surface(polygons, t=0.002, material="steel", k=None) -> dict:
+    P, tris = weld(polygons)
+    mat = rules.material(material)
+    return {"v": 1, "kind": "surface", "t": float(t), "material": material,
+            "k": float(k) if k is not None else mat["k"], "r": mat["rmin"] * float(t),
+            "flat": False, "points": P.tolist(), "tris": [list(x) for x in tris]}
+
+
+def _edges(tris):
+    by = {}
+    for ti, (a, b, c) in enumerate(tris):
+        for p, q in ((a, b), (b, c), (c, a)):
+            by.setdefault((min(p, q), max(p, q)), []).append(ti)
+    return by
+
+
+def _normal(P, tri):
+    a, b, c = (P[i] for i in tri)
+    n = np.cross(b - a, c - a)
+    ln = np.linalg.norm(n)
+    return n / ln if ln > 0 else n
+
+
+def unfold(P, tris):
+    """Lay the triangles flat: ``{"uv": (T, 3, 2) corner positions, "tree": set of edges,
+    "mismatch": largest disagreement (m) across the edges not in the tree,
+    "pieces": number of separate pieces}``."""
+    P = np.asarray(P, float)
+    T = len(tris)
+    by = _edges(tris)
+    uv = np.zeros((T, 3, 2)); done = np.zeros(T, bool)
+    tree = set()
+    area = [np.linalg.norm(np.cross(P[b] - P[a], P[c] - P[a])) for a, b, c in tris]
+    pieces = 0
+    for seed in sorted(range(T), key=lambda i: -area[i]):
+        if done[seed]:
+            continue
+        pieces += 1
+        a, b, c = (P[i] for i in tris[seed])
+        ab = np.linalg.norm(b - a); ex = (b - a) / ab
+        n = np.cross(b - a, c - a); ey = np.cross(n, ex); ey /= np.linalg.norm(ey)
+        off = np.array([0.0, 0.0]) if pieces == 1 else np.array([0.0, 0.0])
+        uv[seed] = [off, off + [ab, 0.0], off + [np.dot(c - a, ex), np.dot(c - a, ey)]]
+        done[seed] = True
+        dq = deque([seed])
+        while dq:
+            ti = dq.popleft()
+            tv = tris[ti]
+            for k_ in range(3):
+                p, q = tv[k_], tv[(k_ + 1) % 3]
+                key = (min(p, q), max(p, q))
+                nb = [x for x in by[key] if x != ti]
+                if len(by[key]) != 2 or done[nb[0]]:
+                    continue
+                tj = nb[0]; uj = tris[tj]
+                r = [x for x in uj if x not in (p, q)][0]
+                Pp, Pq = uv[ti][k_], uv[ti][(k_ + 1) % 3]
+                other = uv[ti][(k_ + 2) % 3]
+                dp = np.linalg.norm(P[r] - P[p]); dq_ = np.linalg.norm(P[r] - P[q])
+                d = np.linalg.norm(Pq - Pp)
+                x = (dp ** 2 - dq_ ** 2 + d ** 2) / (2 * d)
+                y = math.sqrt(max(dp ** 2 - x ** 2, 0.0))
+                u = (Pq - Pp) / d; v = np.array([-u[1], u[0]])
+                side = np.sign(np.dot(other - Pp, v)) or 1.0
+                Pr = Pp + u * x - side * v * y             # across the edge from the parent
+                pos = {p: Pp, q: Pq, r: Pr}
+                uv[tj] = [pos[i] for i in uj]
+                done[tj] = True; tree.add(key)
+                dq.append(tj)
+    worst = 0.0
+    for key, ts in by.items():
+        if len(ts) != 2 or key in tree:
+            continue
+        t0, t1 = ts
+        for vi in key:
+            a0 = uv[t0][list(tris[t0]).index(vi)]; a1 = uv[t1][list(tris[t1]).index(vi)]
+            worst = max(worst, float(np.linalg.norm(a0 - a1)))
+    return {"uv": uv, "tree": tree, "mismatch": worst, "pieces": pieces}
+
+
+def flat_mesh(part):
+    """The flat pattern welded: ``(points (V, 2), triangles)`` (corners that the unfolding
+    put at the same place share one point; a cut seam keeps two)."""
+    P = np.asarray(part["points"], float); tris = [tuple(t) for t in part["tris"]]
+    res = unfold(P, tris)
+    pts = []; key = {}; out = []
+    scale = max(float(np.ptp(P, axis=0).max()), 1e-9)
+    for ti in range(len(tris)):
+        ids = []
+        for k_ in range(3):
+            q = res["uv"][ti][k_]
+            kk = (tris[ti][k_], round(q[0] / (scale * 1e-7)), round(q[1] / (scale * 1e-7)))
+            if kk not in key:
+                key[kk] = len(pts); pts.append(q)
+            ids.append(key[kk])
+        out.append(ids)
+    pts = np.array(pts)
+    # turn every triangle the same way (counter-clockwise)
+    fixed = []
+    for a, b, c in out:
+        d1, d2 = pts[b] - pts[a], pts[c] - pts[a]
+        fixed.append([a, b, c] if d1[0] * d2[1] - d1[1] * d2[0] > 0 else [a, c, b])
+    return pts, fixed, res
+
+
+def bends(part, bend_deg=BEND_DEG):
+    """``[(i, j, angle)]``: edges between two faces folded by more than ``bend_deg``
+    (the bend lines), angle in radians, signed (+: the surface folds towards its normal)."""
+    P = np.asarray(part["points"], float); tris = [tuple(t) for t in orient(P, part["tris"])]
+    out = []
+    for (i, j), ts in _edges(tris).items():
+        if len(ts) != 2:
+            continue
+        n0, n1 = _normal(P, tris[ts[0]]), _normal(P, tris[ts[1]])
+        ang = math.acos(max(-1.0, min(1.0, float(np.dot(n0, n1)))))
+        if math.degrees(ang) >= bend_deg:
+            c1 = sum(P[x] for x in tris[ts[1]]) / 3
+            s = 1.0 if np.dot(c1 - P[i], n0) > 0 else -1.0
+            out.append((i, j, s * ang))
+    return out
+
+
+def orient(P, tris):
+    """Turn the triangles of a connected surface all the same way (as their first one)."""
+    tris = [list(t) for t in tris]
+    by = _edges(tris)
+    seen = [False] * len(tris)
+    for s in range(len(tris)):
+        if seen[s]:
+            continue
+        seen[s] = True; dq = deque([s])
+        while dq:
+            ti = dq.popleft(); t = tris[ti]
+            for k_ in range(3):
+                p, q = t[k_], t[(k_ + 1) % 3]
+                for tj in by[(min(p, q), max(p, q))]:
+                    if seen[tj]:
+                        continue
+                    u = tris[tj]
+                    same = any((u[m], u[(m + 1) % 3]) == (p, q) for m in range(3))
+                    if same:
+                        tris[tj] = u[::-1]
+                    seen[tj] = True; dq.append(tj)
+    return tris
+
+
+def _normals(P, tris):
+    N = np.zeros_like(P)
+    for t in tris:
+        a, b, c = (P[i] for i in t)
+        N[list(t)] += np.cross(b - a, c - a)
+    ln = np.linalg.norm(N, axis=1, keepdims=True); ln[ln < 1e-18] = 1
+    return N / ln
+
+
+def solid(part):
+    from .loft import offset_scale
+    from .model import thicken
+    t = float(part["t"])
+    if part.get("flat"):
+        P, tris = flat_placed(part)
+        N = np.tile([0.0, 0.0, 1.0], (len(P), 1))
+        return thicken(P, N, tris, t)
+    P = np.asarray(part["points"], float)
+    tris = orient(P, part["tris"])
+    N = _normals(P, tris)
+    return thicken(P, N, tris, t, offset_scale(P, N, tris))
+
+
+def flat_placed(part):
+    """The flat pattern lying on the lowest level of the surface, centred under it."""
+    pts, tris, _res = flat_mesh(part)
+    P = np.asarray(part["points"], float)
+    lo, hi = pts.min(0), pts.max(0)
+    centre = (P[:, :2].min(0) + P[:, :2].max(0)) / 2
+    sh = centre - (lo + hi) / 2
+    Q = np.c_[pts + sh, np.full(len(pts), P[:, 2].min())]
+    return Q, tris
+
+
+def report(part) -> dict:
+    pts, tris, res = flat_mesh(part)
+    area = 0.0
+    for a, b, c in tris:
+        d1, d2 = pts[b] - pts[a], pts[c] - pts[a]
+        area += abs(d1[0] * d2[1] - d1[1] * d2[0]) / 2
+    best = None
+    for ang in np.linspace(0, math.pi, 361):
+        R = np.array([[math.cos(ang), math.sin(ang)], [-math.sin(ang), math.cos(ang)]])
+        q = pts @ R.T
+        w, h = q.max(0) - q.min(0)
+        if best is None or w * h < best[0] * best[1]:
+            best = (w, h)
+    overlap = _overlaps(pts, tris)
+    t = float(part["t"])
+    return {"size": (max(best), min(best)), "area": area,
+            "mass": area * t * rules.material(part.get("material", "steel"))["density"],
+            "mismatch": res["mismatch"], "pieces": res["pieces"], "overlaps": overlap,
+            "bends": bends(part)}
+
+
+def _overlaps(pts, tris) -> int:
+    """How many pairs of flat triangles overlap (the pattern folds over itself)."""
+    T = np.array([[pts[i] for i in t] for t in tris])
+    lo = T.min(1); hi = T.max(1)
+    n = 0
+
+    def sep(A, B):
+        for poly in (A, B):
+            for k in range(3):
+                e = poly[(k + 1) % 3] - poly[k]
+                ax = np.array([-e[1], e[0]])
+                pa = A @ ax; pb = B @ ax
+                if pa.max() <= pb.min() + 1e-12 or pb.max() <= pa.min() + 1e-12:
+                    return True
+        return False
+
+    for i in range(len(T)):
+        cand = np.where((lo[i + 1:] < hi[i] - 1e-12).all(1) & (hi[i + 1:] > lo[i] + 1e-12).all(1))[0] + i + 1
+        for j in cand:
+            if len(set(tris[i]) & set(tris[j])) >= 2:
+                continue
+            if not sep(T[i], T[j]):
+                n += 1
+    return n

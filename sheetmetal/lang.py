@@ -126,6 +126,15 @@ FR = {
     "Saved: {p}": "Enregistré : {p}",
     "Top tilt X / Y": "Inclinaison du haut X / Y",
     "UP": "HAUT",
+    "Make the selected faces a sheet": "Faire une tôle des faces sélectionnées",
+    "Faces drawn by hand or imported (a funnel, a hopper...): they become a sheet part you can unfold and export.":
+        "Faces dessinées à la main ou importées (entonnoir, trémie…) : elles deviennent une pièce de tôle à déplier et exporter.",
+    "Select the faces of the sheet first.": "Sélectionne d'abord les faces de la tôle.",
+    "Sheet from faces · {n} bend lines": "Tôle faite de faces · {n} lignes de pli",
+    "Largest gap when unfolded {g}": "Plus grand écart au dépliage {g}",
+    "Bend {a} {d}": "Pli {a} {d}",
+    "The flat pattern overlaps itself ({n} places): cut it in two.": "Le développé se chevauche ({n} endroits) : coupe-le en deux.",
+    "Not developable: the surface must stretch to lie flat.": "Pas développable : la surface doit s'étirer pour se mettre à plat.",
 }
 
 ES = {
@@ -211,6 +220,15 @@ ES = {
     "Saved: {p}": "Guardado: {p}",
     "Top tilt X / Y": "Inclinación de arriba X / Y",
     "UP": "ARRIBA",
+    "Make the selected faces a sheet": "Hacer una chapa con las caras seleccionadas",
+    "Faces drawn by hand or imported (a funnel, a hopper...): they become a sheet part you can unfold and export.":
+        "Caras dibujadas a mano o importadas (embudo, tolva…): se vuelven una pieza de chapa para desplegar y exportar.",
+    "Select the faces of the sheet first.": "Selecciona primero las caras de la chapa.",
+    "Sheet from faces · {n} bend lines": "Chapa de caras · {n} líneas de doblez",
+    "Largest gap when unfolded {g}": "Mayor separación al desplegar {g}",
+    "Bend {a} {d}": "Doblez {a} {d}",
+    "The flat pattern overlaps itself ({n} places): cut it in two.": "El desarrollo se solapa ({n} lugares): córtalo en dos.",
+    "Not developable: the surface must stretch to lie flat.": "No desarrollable: la superficie debe estirarse para quedar plana.",
 }
 
 TABLES = {"fr": FR, "es": ES}

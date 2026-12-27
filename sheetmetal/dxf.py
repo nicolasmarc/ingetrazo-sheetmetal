@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from . import loft as LO
+from . import meshflat as MF
 from . import model as M
 
 INSUNITS = {"mm": 4, "cm": 5, "m": 6, "in": 1, "ft": 2}
@@ -85,6 +86,29 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
         _A, _B, seq, folds = LO.rulings(part)
         for s in range(1, len(seq) - 1):
             (out["bend"] if s in folds else out["ruling"]).append((fa[s], fb[s]))
+        return out
+    if part.get("kind") == "surface":
+        pts, tris, res = MF.flat_mesh(part)
+        out["outline"] = [_clean(np.asarray(lp)) for lp in _loops(list(pts), tris)]
+        P = np.asarray(part["points"], float)
+        src = [tuple(t) for t in part["tris"]]          # the unfolding's own triangle order
+        # flat position of each (vertex, triangle) corner
+        corner = {}
+        for ti, t3 in enumerate(src):
+            for k_ in range(3):
+                corner.setdefault(t3[k_], []).append(res["uv"][ti][k_])
+        for i, j, ang in MF.bends(part):
+            for ti, t3 in enumerate(src):
+                if i in t3 and j in t3:                    # either side of the bend: same line
+                    a = res["uv"][ti][list(t3).index(i)]; b = res["uv"][ti][list(t3).index(j)]
+                    break
+            out["bend"].append((a, b))
+            d = b - a
+            rot = math.degrees(math.atan2(d[1], d[0]))
+            if rot > 90 or rot < -90:
+                rot += 180
+            txt = f"{math.degrees(abs(ang)):.1f}%%d {up if ang > 0 else down}"
+            out["text"].append(((a + b) / 2, max(t * 2.5, 0.003), txt, rot))
         return out
     pts, loops, lines = M.flat_pieces(part)
     out["outline"] = [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)]

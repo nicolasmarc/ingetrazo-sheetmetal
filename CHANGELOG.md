@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — not released
+
+FR : « Faire une tôle des faces sélectionnées » : des faces dessinées ou importées (entonnoir, trémie…) deviennent une pièce de tôle ; dépliage exact face par face, écart mesuré si la surface n'est pas développable, chevauchements signalés, lignes de pli et leurs angles, déplier / replier, DXF.
+
+EN: "Make the selected faces a sheet": faces drawn or imported (funnel, hopper...) become a sheet part; exact face-by-face unfolding, gap measured when the surface is not developable, overlaps flagged, bend lines and their angles, unfold / refold, DXF.
+
 ## 0.2.0 — not released
 
 FR : côtés des bords (rétrécir avec dégagements de pli, prolonger), jonctions d'angle (un bord recouvre l'autre, jeu d'angle), contrôle de collision entre panneaux, échelle de la pièce, lissage avec le haut incliné, export DXF du développé (calques, angles et sens de pli, unités du document).

@@ -23,6 +23,7 @@ import math
 import numpy as np
 
 from . import loft as LO
+from . import meshflat as MF
 from . import model as M
 from . import rules, valuetag
 from .icons import icon
@@ -108,8 +109,16 @@ def _command_base():
 def mesh_of(verts, faces, crease_deg=30.0):
     """An IngeTrazo mesh: edges between faces closer than ``crease_deg`` are soft (bends
     shade round, the sheet's sharp edges stay drawn)."""
-    from core.history import mesh_from_arrays
-    m = mesh_from_arrays(np.asarray(verts, float), [list(f) for f in faces], smooth=False)
+    try:
+        from core.history import mesh_from_arrays            # IngeTrazo 0.6.6+
+        m = mesh_from_arrays(np.asarray(verts, float), [list(f) for f in faces], smooth=False)
+    except ImportError:                                      # older IngeTrazo: face by face
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D
+        m = Mesh()
+        V = np.asarray(verts, float)
+        for f in faces:
+            m.add_face([QVector3D(*map(float, V[i])) for i in f])
     cos_lim = math.cos(math.radians(crease_deg))
     for e in m.edges:
         if len(e.faces) == 2:
@@ -125,6 +134,8 @@ def mesh_of(verts, faces, crease_deg=30.0):
 def solid_of(part):
     if part.get("kind") == "loft":
         return LO.solid(part)
+    if part.get("kind") == "surface":
+        return MF.solid(part)
     return M.solid(part)
 
 
@@ -235,8 +246,8 @@ class Tool:
         o = np.asarray(p, float)
         a, _f = self.px([o])
         try:
-            r = self.app.pixel_to_ray(float(a[0, 0]) + 50.0, float(a[0, 1]))
-            r0 = self.app.pixel_to_ray(float(a[0, 0]), float(a[0, 1]))
+            r = self.ray_at(float(a[0, 0]) + 50.0, float(a[0, 1]))
+            r0 = self.ray_at(float(a[0, 0]), float(a[0, 1]))
         except Exception:                                    # noqa: BLE001
             r = r0 = None
         if not r or not r0:
@@ -330,11 +341,24 @@ class Tool:
         return best
 
     # ---- drag maths
+    def ray_at(self, x, y):
+        """``(origin, direction)`` through a view pixel (public call in 0.6.6+, else the
+        viewport's own)."""
+        if hasattr(self.app, "pixel_to_ray"):
+            r = self.app.pixel_to_ray(float(x), float(y))
+            if not r:
+                return None
+            return np.asarray(r[0], float), np.asarray(r[1], float)
+        o, d = self.vp._pixel_to_ray(float(x), float(y))
+        if o is None or d is None:
+            return None
+        return (np.array([o.x(), o.y(), o.z()]), np.array([d.x(), d.y(), d.z()]))
+
     def _ray(self, pos):
-        r = self.app.pixel_to_ray(float(pos.x()), float(pos.y()))
+        r = self.ray_at(pos.x(), pos.y())
         if not r:
             return None, None
-        return np.asarray(r[0], float), np.asarray(r[1], float)
+        return r
 
     @staticmethod
     def _line_param(o, u, P, D):
@@ -698,7 +722,16 @@ class Tool:
         from PySide6.QtGui import QColor, QPen
         segs = []
         t = float(part["t"])
-        if part.get("kind") == "loft":
+        if part.get("kind") == "surface":
+            from . import dxf as DX
+            dr = DX.flat_drawing(part)
+            Q, _tr = MF.flat_placed(part)
+            pts2, _t2, _r = MF.flat_mesh(part)
+            sh = Q[0, :2] - pts2[0]
+            z = Q[0, 2]
+            for a, b in dr["bend"]:
+                segs.append((np.r_[a + sh, z], np.r_[b + sh, z], "centre"))
+        elif part.get("kind") == "loft":
             A, B, seq, folds = LO.rulings(part)
             _P, _tr, fa3, fb3 = LO.flat_placed(part)
             for s in folds:
@@ -712,7 +745,7 @@ class Tool:
         if not segs:
             return
         N = np.array([0.0, 0.0, 1.0])
-        if part.get("kind") != "loft":
+        if part.get("kind") == "folded":
             N = np.cross(np.asarray(part["base"]["u"]), np.asarray(part["base"]["v"]))
         for a3, b3, kind in segs:
             a3 = self.world(g, np.asarray(a3) + N * t / 2 * 1.02)
@@ -867,6 +900,10 @@ def make_panel(app):
             self.btn_plate = QPushButton(icon("plate"), T("Base plate"))
             self.btn_loft = QPushButton(icon("loft"), T("Sheet loft"))
             row.addWidget(self.btn_plate); row.addWidget(self.btn_loft)
+            self.btn_convert = QPushButton(icon("stretch"), T("Make the selected faces a sheet"))
+            self.btn_convert.setToolTip(T("Faces drawn by hand or imported (a funnel, a hopper...): "
+                                          "they become a sheet part you can unfold and export."))
+            gl.addWidget(self.btn_convert)
             f = QFormLayout(); gl.addLayout(f)
             self.w = L(0.3, 0.001); self.d = L(0.2, 0.001)
             f.addRow(T("Width"), self.w); f.addRow(T("Depth"), self.d)
@@ -957,6 +994,7 @@ def make_panel(app):
 
             self.btn_plate.clicked.connect(self.create_plate)
             self.btn_loft.clicked.connect(self.create_loft)
+            self.btn_convert.clicked.connect(self.convert_faces)
             self.btn_loft_upd.clicked.connect(self.update_loft)
             self.btn_apply.clicked.connect(self.apply_material)
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
@@ -1037,6 +1075,82 @@ def make_panel(app):
                     poly = [[float(np.dot(q - P[0], u)), float(np.dot(q - P[0], v))] for q in P]
                     return P[0], u, v, poly
             return None
+
+        def _faces_to_convert(self):
+            """``(polygons in world metres, loose faces, groups)`` from the selection; with
+            nothing selected, every loose face of the model."""
+            scene = self.app.viewport.scene
+            sel = list(getattr(scene, "selection", []) or [])
+            polys, loose, groups = [], [], []
+
+            def pts(f, xf=None):
+                out = []
+                for v in f.vertices:
+                    q = v if hasattr(v, "x") else getattr(v, "pos", v)
+                    if xf is not None:
+                        q = xf.map(q)
+                    out.append([float(q.x()), float(q.y()), float(q.z())])
+                return out
+
+            for it in sel:
+                if hasattr(it, "mesh") and part_of(it) is None:
+                    groups.append(it)
+                    for f in it.mesh.faces:
+                        polys.append(pts(f, getattr(it, "xform", None)))
+                elif hasattr(it, "vertices") and not hasattr(it, "mesh"):
+                    loose.append(it); polys.append(pts(it))
+            if not sel:
+                for f in list(scene.mesh.faces):
+                    loose.append(f); polys.append(pts(f))
+            return polys, loose, groups
+
+        def convert_faces(self):
+            from core.history import SnapshotImport
+            polys, loose, groups = self._faces_to_convert()
+            if not polys:
+                self.info.setText(T("Select the faces of the sheet first."))
+                return None
+            s = self.settings()
+            part = MF.new_surface(polys, t=s["t"], material=s["material"], k=s["k"])
+            g = new_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
+            vp = self.app.viewport
+
+            def mutate(scene):
+                m = scene.mesh
+                border = []
+                for f in loose:
+                    try:
+                        for lp in (f.loop, *f.hole_loops):
+                            for i in range(len(lp)):
+                                e = m.find_edge(lp[i], lp[(i + 1) % len(lp)])
+                                if e is not None:
+                                    border.append(e)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                for f in loose:
+                    try:
+                        m.remove_face(f)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                for e in border:                              # the outline goes with its faces
+                    try:
+                        if not e.faces and e in m.edges:
+                            m.remove_edge(e)
+                    except Exception:                        # noqa: BLE001
+                        pass
+                for old in groups:
+                    if old in scene.groups:
+                        scene.groups.remove(old)
+                scene.groups.append(g)
+
+            vp.history.execute(SnapshotImport(mutate))
+            try:
+                vp.scene.selection.clear(); vp.scene.selection.add(g)
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.notify_scene_changed(); vp.update()
+            self.refresh()
+            return g
 
         def create_plate(self):
             s = self.settings()
@@ -1156,7 +1270,23 @@ def make_panel(app):
                 self.info.setText(T("Select a sheet part to see its flat pattern and handles."))
                 return
             try:
-                if part.get("kind") == "loft":
+                if part.get("kind") == "surface":
+                    rp = MF.report(part)
+                    lines = [T("Sheet from faces · {n} bend lines", n=len(rp["bends"])),
+                             T("Flat pattern {a} × {b}", a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])),
+                             T("Area {a} · mass {m} kg", a=fmt_area(rp["area"]), m=f"{rp['mass']:.2f}"),
+                             T("Largest gap when unfolded {g}", g=fmt_fine(rp["mismatch"]))]
+                    for i, j, ang in rp["bends"]:
+                        lines.append(T("Bend {a} {d}", a=valuetag.format_angle(abs(ang)),
+                                       d=T("UP") if ang > 0 else T("DOWN")))
+                    probs = []
+                    if rp["overlaps"]:
+                        html_extra = T("The flat pattern overlaps itself ({n} places): cut it in two.", n=rp["overlaps"])
+                        lines.append("<span style='color:#e8590c'>" + html_extra + "</span>")
+                    if rp["mismatch"] > 1e-4:
+                        lines.append("<span style='color:#e8590c'>"
+                                     + T("Not developable: the surface must stretch to lie flat.") + "</span>")
+                elif part.get("kind") == "loft":
                     rp = LO.report(part)
                     lines = [T("Sheet loft"),
                              T("Flat pattern {a} × {b}", a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])),
@@ -1190,7 +1320,10 @@ def make_panel(app):
 def setup_ui(app):
     from PySide6.QtCore import QTimer
     panel = make_panel(app)
-    dock = app.add_panel(T("Sheet Metal"), panel, icon=icon("flange"))
+    try:
+        dock = app.add_panel(T("Sheet Metal"), panel, icon=icon("flange"))
+    except TypeError:                                        # older IngeTrazo: no tab icon
+        dock = app.add_panel(T("Sheet Metal"), panel)
     tool = panel.tool
     app.add_overlay(tool.paint)
     flt = DragFilter(tool)

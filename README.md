@@ -24,6 +24,8 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 **Lissage tôle** : entre deux sections convexes (rectangle, cercle, ellipse, polygone, décalage X / Y), le haut éventuellement incliné. Chaque génératrice relie deux points où les sections ont des tangentes parallèles : la tôle est développable (faces planes et cônes), le développé est exact (étirement 0 %).
 
+**Faire une tôle des faces sélectionnées** : des faces dessinées ou importées (entonnoir, trémie…) deviennent une pièce de tôle : dépliage exact face par face, écart mesuré si la surface n'est pas développable, chevauchements signalés, lignes de pli (pli > 20°) et leurs angles. La surface dessinée est prise comme fibre neutre ; ses arêtes vives n'ont pas de rayon, donc pas de correction de pli (facteur K).
+
 **Déplier / Replier** : la pièce s'affiche à plat dans le plan de sa base, lignes de pli en orange. Développé sur la fibre neutre (facteur K), cotes hors tout, surface, masse.
 
 **Export DXF du développé** (R12) : calques OUTLINE (contour), BEND (axes de pli), BEND_LIMIT (début / fin de pli), RULING (génératrices d'un lissage), TEXT (angle, sens, rayon de chaque pli), dans l'unité du document (`$INSUNITS`).
@@ -55,6 +57,8 @@ Collisions: two panels whose material overlaps are flagged during the gesture an
 Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thickness by default, angle 1°–179°, minimum inner radius per material); the handle turns orange and says why. These are starting values to set to your press brake and tools.
 
 **Sheet loft**: between two convex sections (rectangle, circle, ellipse, polygon, X / Y offset), the top one optionally tilted. Each ruling joins two points where the sections have parallel tangents, so the sheet is developable (flat faces and cones) and its flat pattern exact (0 % stretch).
+
+**Make the selected faces a sheet**: faces drawn or imported (funnel, hopper...) become a sheet part: exact face-by-face unfolding, gap measured when the surface is not developable, overlaps flagged, bend lines (folds > 20°) and their angles. The drawn surface is taken as the neutral fibre; its sharp edges have no radius, so no bend correction (K-factor).
 
 **Unfold / Refold**: the part is shown flat in its base plane, bend lines in orange. Flat pattern on the neutral fibre (K-factor), overall size, area, mass.
 
