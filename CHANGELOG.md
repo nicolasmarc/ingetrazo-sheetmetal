@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5 — not released
+
+FR : facteur K automatique selon la norme choisie : DIN 6935 (k = 0,65 + 0,5 lg(r/e), K = k/2, 0,5 dès r/e ≥ 5) ou Machinery's Handbook (K ≈ 0,447) ; ou ta propre table r/e : K (lue en ligne droite entre les lignes) ; ou une valeur fixe. Recalculé à chaque changement de rayon ou d'épaisseur, affiché dans le panneau et le rapport. DIN 6935 par défaut ; les pièces faites avant gardent leur K fixe.
+
+EN: automatic K-factor from the chosen standard: DIN 6935 (k = 0.65 + 0.5 lg(r/t), K = k/2, 0.5 from r/t ≥ 5) or Machinery's Handbook (K ≈ 0.447); or your own r/t : K table (read in a straight line between rows); or a fixed value. Worked out again whenever the radius or thickness changes, shown in the panel and the report. DIN 6935 by default; parts made before keep their fixed K.
+
 ## 0.2.4 — not released
 
 FR : « Lissage tôle » entre deux contours dessinés et sélectionnés dans le modèle (faces, ou lignes fermées comme un cercle sans face), à n'importe quelle hauteur et décalés : le plus bas est le bas ; les contours sont consommés (une annulation les rend). Sans sélection : les valeurs de la section Lissage tôle, comme avant.

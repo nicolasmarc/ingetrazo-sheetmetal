@@ -201,3 +201,22 @@ def test_scale_keeps_sheet():
     assert M.edge_length(q, 0, 0) == pytest.approx(0.45)
     assert M.flange_by_id(q, ids[0])["length"] == pytest.approx(0.075)
     assert manifold_and_volume(*M.solid(q))[0] == 0
+
+
+def test_k_factor_modes():
+    t = 0.002
+    assert rules.k_din6935(t, t) == pytest.approx(0.325)
+    assert rules.k_din6935(2 * t, t) == pytest.approx((0.65 + 0.5 * math.log10(2)) / 2)
+    assert rules.k_din6935(6 * t, t) == 0.5
+    assert rules.HANDBOOK_K == pytest.approx(0.4469, abs=1e-4)
+    tab = rules.parse_table("0,5:0.25; 1:0.33; 2:0.40")
+    assert tab == [(0.5, 0.25), (1.0, 0.33), (2.0, 0.40)]
+    assert rules.parse_table("1:0.3; oops") is None
+    assert rules.k_from_table(tab, 1.5 * t, t) == pytest.approx(0.365)
+    assert rules.k_from_table(tab, 9 * t, t) == pytest.approx(0.40)
+    p, _ = M.add_flange(M.rectangle(0.2, 0.1, t=t), 0, 0, math.pi / 2, 0.05)
+    for mode, k in (("din6935", 0.325), ("handbook", rules.HANDBOOK_K), ("fixed", p["k"])):
+        q = dict(p); q["k_mode"] = mode
+        assert M.flat_report(q)["size"][1] == pytest.approx(0.1 + 0.05 + math.pi / 2 * (p["r"] + k * t))
+    q = dict(p); q["k_mode"] = "table"; q["k_table"] = [[1.0, 0.3]]
+    assert M.flat_report(q)["size"][1] == pytest.approx(0.1 + 0.05 + math.pi / 2 * (p["r"] + 0.3 * t))

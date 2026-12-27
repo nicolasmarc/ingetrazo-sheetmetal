@@ -115,7 +115,8 @@ def _edge_frames(panel, i):
 
 def flange_geometry(part, parent, f):
     """Where a flange's bend starts and its panel frame (3D and flat)."""
-    t, r, k = float(part["t"]), float(part["r"]), float(part["k"])
+    t, r = float(part["t"]), float(part["r"])
+    k = rules.k_factor(part)
     a, b, e2, e3, d3, ef, df = _edge_frames(parent, f["edge"])
     a1 = a + e2 * float(f.get("ia", 0.0))
     b1 = b - e2 * float(f.get("ib", 0.0))

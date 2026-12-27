@@ -922,8 +922,32 @@ def make_panel(app):
             self.r = L(0.002, 0.0, 1.0)
             self.k = QDoubleSpinBox(); self.k.setDecimals(3); self.k.setRange(0.0, 1.0); self.k.setSingleStep(0.01)
             self.k.setValue(0.44)
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QLineEdit
+            self.kmode = QComboBox()
+            for key, name in (("din6935", T("Automatic: DIN 6935")),
+                              ("handbook", T("Automatic: Machinery's Handbook")),
+                              ("table", T("My table (r/t : K)")),
+                              ("fixed", T("Fixed value"))):
+                self.kmode.addItem(name, key)
+            mode = QSettings().value("sheetmetal/k_mode", "din6935") or "din6935"
+            idx = self.kmode.findData(mode)
+            self.kmode.setCurrentIndex(idx if idx >= 0 else 0)
+            self.ktable = QLineEdit(QSettings().value("sheetmetal/k_table", "")
+                                    or rules.table_text(rules.DEFAULT_TABLE))
+            self.ktable.setToolTip(T("Pairs r/t : K separated by ;  (read in a straight line between "
+                                     "the rows). Your own bending tests."))
+            self.kinfo = QLabel(); self.kinfo.setStyleSheet("color:#666")
             f.addRow(T("Material"), self.mat); f.addRow(T("Thickness"), self.t)
-            f.addRow(T("Inner radius"), self.r); f.addRow(T("K-factor"), self.k)
+            f.addRow(T("Inner radius"), self.r)
+            f.addRow(T("K-factor"), self.kmode)
+            f.addRow(T("Value"), self.k)
+            f.addRow(T("Table"), self.ktable)
+            f.addRow(self.kinfo)
+            self.kmode.currentIndexChanged.connect(self._k_changed)
+            self.k.valueChanged.connect(lambda _v: self._k_changed())
+            self.ktable.editingFinished.connect(self._k_changed)
+            self.r.valueChanged.connect(lambda _v: self._k_changed())
             self.btn_apply = QPushButton(icon("material"), T("Apply to the selected part"))
             f.addRow(self.btn_apply)
             self.mat.currentIndexChanged.connect(self._material_defaults)
@@ -1055,7 +1079,32 @@ def make_panel(app):
             key = self.mat.currentData() or "steel"
             m = rules.material(key)
             self.r.set_metres(m["rmin"] * self.t.metres())
-            self.k.setValue(m["k"])
+            if (self.kmode.currentData() or "din6935") == "fixed":
+                self.k.blockSignals(True); self.k.setValue(m["k"]); self.k.blockSignals(False)
+            self._k_changed()
+
+        def k_settings(self):
+            """``(mode, fixed value, table)`` of the panel's K-factor choice."""
+            mode = self.kmode.currentData() or "din6935"
+            table = rules.parse_table(self.ktable.text())
+            return mode, float(self.k.value()), table
+
+        def _k_changed(self, *_a):
+            from PySide6.QtCore import QSettings
+            mode, kval, table = self.k_settings()
+            self.k.setEnabled(mode == "fixed")
+            self.ktable.setEnabled(mode == "table")
+            bad = mode == "table" and table is None
+            self.ktable.setStyleSheet("color:#b00000" if bad else "")
+            QSettings().setValue("sheetmetal/k_mode", mode)
+            if table is not None:
+                QSettings().setValue("sheetmetal/k_table", rules.table_text(table))
+            probe = {"t": self.t.metres(), "r": self.r.metres(), "k": kval, "k_mode": mode,
+                     "k_table": table or rules.DEFAULT_TABLE}
+            k = rules.k_factor(probe)
+            r_t = probe["r"] / probe["t"] if probe["t"] > 0 else 0.0
+            self.kinfo.setText(T("K used: {k} (r/t = {q})", k=f"{k:.3f}", q=f"{r_t:.2f}")
+                               + ("  " + T("table unreadable: default table used") if bad else ""))
 
         def showEvent(self, ev):                             # noqa: N802
             self.refresh_units()
@@ -1067,15 +1116,23 @@ def make_panel(app):
 
         def settings(self):
             self.refresh_units()
+            mode, kval, table = self.k_settings()
             return {"t": self.t.metres(), "material": self.mat.currentData() or "steel",
-                    "r": self.r.metres(), "k": float(self.k.value()),
+                    "r": self.r.metres(), "k": kval, "k_mode": mode,
+                    "k_table": [list(x) for x in (table or rules.DEFAULT_TABLE)],
                     "flange_min": float(self.fmin.value()), "corner_gap": self.gap.metres(),
                     "relief": bool(self.relief.isChecked())}
 
         # ---- actions
+        def _k_into(self, part):
+            s = self.settings()
+            part["k_mode"] = s["k_mode"]; part["k_table"] = s["k_table"]; part["k"] = s["k"]
+            return part
+
         def _add_group(self, part, name):
             from core.history import SnapshotImport
             vp = self.app.viewport
+            self._k_into(part)
             g = new_group(part, name)
 
             def mutate(scene):
@@ -1153,7 +1210,7 @@ def make_panel(app):
                 self.info.setText(T("Select the faces of the sheet first."))
                 return None
             s = self.settings()
-            part = MF.new_surface(polys, t=s["t"], material=s["material"], k=s["k"])
+            part = self._k_into(MF.new_surface(polys, t=s["t"], material=s["material"], k=s["k"]))
             g = new_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
             vp = self.app.viewport
 
@@ -1309,6 +1366,7 @@ def make_panel(app):
                 self.info.setText("<span style='color:#c0392b'>" + msg + "</span>")
                 return None
             part["flange_min"] = s["flange_min"]
+            self._k_into(part)
             g = new_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
             vp = self.app.viewport
             faces = fa + fb; edges = ea + eb
@@ -1371,7 +1429,8 @@ def make_panel(app):
                 return
             s = self.settings()
             p = copy.deepcopy(part)
-            p.update({"t": s["t"], "material": s["material"], "k": s["k"], "flange_min": s["flange_min"],
+            p.update({"t": s["t"], "material": s["material"], "k": s["k"], "k_mode": s["k_mode"],
+                      "k_table": s["k_table"], "flange_min": s["flange_min"],
                       "corner_gap": s["corner_gap"], "relief": s["relief"]})
             if p.get("kind") == "folded":
                 p["r"] = s["r"]
@@ -1457,11 +1516,13 @@ def make_panel(app):
                     probs = []
                 else:
                     rp = M.flat_report(part)
+                    kname = {"din6935": "DIN 6935", "handbook": "Machinery's Handbook",
+                             "table": T("my table"), "fixed": T("fixed")}.get(part.get("k_mode", "fixed"), "")
                     lines = [T("Folded sheet · {n} bends", n=rp["bends"]),
                              T("Flat pattern {a} × {b}", a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])),
                              T("Area {a} · mass {m} kg", a=fmt_area(rp["area"]), m=f"{rp['mass']:.2f}"),
                              T("Thickness {t} · inner radius {r} · K {k}", t=fmt_fine(part["t"]),
-                               r=fmt_fine(part["r"]), k=f"{part['k']:.2f}")]
+                               r=fmt_fine(part["r"]), k=f"{rules.k_factor(part):.3f} ({kname})")]
                     probs = M.checks(part)
                 html = "<br>".join(lines)
                 if probs:

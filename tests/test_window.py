@@ -261,3 +261,18 @@ def test_loft_between_drawn_rectangle_and_circle(win):
     assert len(m.faces) == n0 - 2                         # the outlines are used up
     vp.history.undo(); _pump(app, 0.1)
     assert len(m.faces) == n0
+
+
+def test_k_choice_in_panel(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    panel.kmode.setCurrentIndex(panel.kmode.findData("din6935")); _pump(app, 0.02)
+    assert "0.325" in panel.kinfo.text()
+    assert not panel.k.isEnabled() and not panel.ktable.isEnabled()
+    vp.scene.selection.clear(); panel.create_plate(); _pump(app, 0.1)
+    part = ui.part_of(tool.group())
+    assert part["k_mode"] == "din6935" and ui.rules.k_factor(part) == pytest.approx(0.325)
+    panel.kmode.setCurrentIndex(panel.kmode.findData("table")); panel.ktable.setText("1:0.31")
+    panel._k_changed(); panel.apply_material(); _pump(app, 0.05)
+    assert ui.rules.k_factor(ui.part_of(tool.group())) == pytest.approx(0.31)
+    panel.kmode.setCurrentIndex(panel.kmode.findData("din6935"))
