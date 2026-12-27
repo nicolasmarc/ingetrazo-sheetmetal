@@ -37,6 +37,7 @@ import math
 
 import numpy as np
 
+from . import cuts as CU
 from . import features as FT
 from . import rules
 
@@ -98,8 +99,10 @@ def flange_by_id(part, fid):
     return None
 
 
-def children(part, pid):
-    return [f for f in part["flanges"] if f["parent"] == pid]
+def children(part, pid, lances=False):
+    """The flanges on the edges of panel ``pid`` (with ``lances``: the lanced tabs cut in
+    it too)."""
+    return [f for f in part["flanges"] if f["parent"] == pid and (lances or f.get("line") is None)]
 
 
 def _edge_frames(panel, i):
@@ -119,9 +122,17 @@ def flange_geometry(part, parent, f):
     its own inner radius ``r`` (a hem)."""
     t, r = float(part["t"]), float(f.get("r", part["r"]))
     k = rules.k_factor(part)
-    a, b, e2, e3, d3, ef, df = _edge_frames(parent, f["edge"])
-    a1 = a + e2 * float(f.get("ia", 0.0))
-    b1 = b - e2 * float(f.get("ib", 0.0))
+    if f.get("line") is not None:                      # a lanced tab: on a line inside the parent
+        a, b, e2, o2 = CU.lance_frame(f)
+        e3 = e2[0] * parent.X + e2[1] * parent.Y
+        d3 = o2[0] * parent.X + o2[1] * parent.Y
+        ef = e2[0] * parent.fX + e2[1] * parent.fY
+        df = o2[0] * parent.fX + o2[1] * parent.fY
+        a1, b1 = a, b
+    else:
+        a, b, e2, e3, d3, ef, df = _edge_frames(parent, f["edge"])
+        a1 = a + e2 * float(f.get("ia", 0.0))
+        b1 = b - e2 * float(f.get("ib", 0.0))
     ang = float(f["angle"]); s = 1.0 if ang >= 0 else -1.0; phi = abs(ang)
     Rm = r + t / 2.0
     n3 = parent.N
@@ -130,7 +141,10 @@ def flange_geometry(part, parent, f):
     w = float(np.linalg.norm(b1 - a1)); L = float(f["length"])
     eb = float(f.get("eb", 0.0)); ea = float(f.get("ea", 0.0))
     ta, tb = (float(x) for x in f.get("taper", (0.0, 0.0)))      # mitred ends (lips in a corner)
-    pan.poly = [[-eb, 0.0], [w + ea, 0.0], [w + ea - tb, L], [-eb + ta, L]]
+    if f.get("lance") is not None:
+        pan.poly = CU.lance_poly(w, L, float(f["lance"].get("rt", 0.0)))
+    else:
+        pan.poly = [[-eb, 0.0], [w + ea, 0.0], [w + ea - tb, L], [-eb + ta, L]]
     pan.attach = (np.array([0.0, 0.0]), np.array([w, 0.0]))
     Eb = parent.world(b1)
     pan.O = Eb + d3 * Rm * math.sin(phi) + s * n3 * Rm * (1 - math.cos(phi))
@@ -160,7 +174,7 @@ def panels(part):
     todo = [0]
     while todo:
         pid = todo.pop(0)
-        for f in children(part, pid):
+        for f in children(part, pid, lances=True):
             pan, bend = flange_geometry(part, out[pid], f)
             out[f["id"]] = pan; bends[f["id"]] = bend
             todo.append(f["id"])
@@ -171,6 +185,8 @@ def panels(part):
 def free_edges(part, pid):
     """Edges of panel ``pid`` with no flange on them (flange panels: never edge 0)."""
     pans, _ = panels(part)
+    if pans[pid].flange is not None and pans[pid].flange.get("line") is not None:
+        return []                                      # a lanced tab's tongue: nothing hangs on it
     n = len(pans[pid].poly)
     taken = {f["edge"] for f in children(part, pid)}
     first = 1 if pid != 0 else 0
@@ -399,10 +415,10 @@ def _panel_pieces(part, pan, bends, flat=False):
     """The panel as pieces in its own 2D frame: its outline alone, or triangles when it
     has holes. ``(points, [loops])``."""
     loop = _panel_loop2(part, pan, bends, flat)
-    holes = FT.holes_of(part, pan.id)
+    holes = [FT.hole_outline(h) for h in FT.holes_of(part, pan.id)] + CU.lance_holes(part, pan.id)
     if not holes:
         return loop, [list(range(len(loop)))]
-    return FT.panel_with_holes(loop, [FT.hole_outline(h) for h in holes])
+    return FT.panel_with_holes(loop, holes)
 
 
 def _panel_loop2(part, pan, bends, flat=False):
@@ -418,6 +434,7 @@ def _panel_loop2(part, pan, bends, flat=False):
             plain.add(f["edge"])
     wr, dr = relief_size(part)
     use_relief = bool(part.get("relief", True))
+    edge_pts = []
     for i in range(n):
         a, b = pan.edge(i)
         pts = [a]
@@ -445,7 +462,11 @@ def _panel_loop2(part, pan, bends, flat=False):
                         pts.append(q1)
         else:
             pts += FT.edge_points(part, pan, i, a, b, flat)
-        loop += [np.asarray(q, float) for q in pts]
+        edge_pts.append([np.asarray(q, float) for q in pts])
+    if part.get("corners"):
+        CU.apply_corners(part, pan, edge_pts)
+    for pts in edge_pts:
+        loop += pts
     return loop
 
 
@@ -669,6 +690,9 @@ def checks(part) -> list:
         out.append(("collision", None, (a, b)))
     for code, val in FT.hole_checks(part):
         out.append((code, None, val))
+    if part.get("corners") or part.get("notches") or any(f.get("line") is not None for f in part["flanges"]):
+        for code, val in CU.checks(part):
+            out.append((code, None, val))
     return out
 
 

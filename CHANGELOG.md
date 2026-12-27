@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.16
+
+- FR : nouvelle section Découpes et trois outils dans la barre, avec aperçu et cotes saisissables :
+  - coin chanfreiné (A, B) ou arrondi (R), sur la base ou au bout libre d'un bord ; recliquer un coin le change, 0 le remet à angle vif ;
+  - encoche carrée ou en U dans un côté libre (← → le long du côté) ;
+  - languette découpée-pliée : découpe en U dans une face, languette relevée suivant sa ligne de pli (largeur, longueur, rayon de bout, largeur de coupe, angle, sens), perçage au bout en option ; au développé, la découpe et la ligne de pli.
+  - Contrôles : coin trop grand ou sur un pli, encoche trop près d'un bout ou sur un côté plié, languette qui sort de sa face.
+  - Cas de test : un caisson complet (parois à pan coupé, pattes à 2 perçages et coins R20, languettes percées, lumières, encoches).
+- EN: a new Cuts section and three toolbar tools, with preview and typed dimensions:
+  - chamfered (A, B) or rounded (R) corner, on the base or at a flange's free end; clicking a corner again changes it, 0 makes it square again;
+  - square or U notch in a free edge (← → along the edge);
+  - lanced tab: a U cut in a face, the tongue folded out along its bend line (width, length, end radius, cut width, angle, direction), an optional hole at its end; the flat pattern shows the cut and the bend line.
+  - Checks: corner too big or at a bend, notch too near an end or on a bent edge, lanced tab leaving its face.
+  - Test case: a whole box (walls with a corner cut, ears with 2 holes and R20 corners, lanced tabs with a hole, slots, notches).
+
 ## 0.3.15
 
 - FR : la saisie des cotes ne marchait qu'après avoir tapé dans un champ du panneau : quand le clavier restait sur la barre d'outils flottante (fenêtre à part) ou ailleurs, les chiffres n'arrivaient pas. Maintenant, pointeur sur la vue et outil armé, ce qui est tapé va aux cotes où que soit le clavier ; la fenêtre principale est réactivée au survol.

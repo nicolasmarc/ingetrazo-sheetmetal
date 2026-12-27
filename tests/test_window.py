@@ -948,3 +948,48 @@ def test_typing_reaches_the_dimensions_when_the_keyboard_is_elsewhere(win):
     # pointer gone from the view: the field takes its digits
     QApplication.sendEvent(vp, QEvent(QEvent.Leave))
     assert tool.in_view is False
+
+
+def test_cut_tools_corner_notch_lance_with_typed_values(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    part = ui.part_of(g); pans, _b = ui.M.panels(part); base = pans[0]
+    P = [np.asarray(q, float) for q in base.poly]
+    ray = lambda uv: (base.world(np.asarray(uv, float)) + base.N * 2.0, -base.N)      # noqa: E731
+
+    def aim(uv):
+        tool.last_ray = ray(uv); tool.ghost = panel.ghost(*tool.last_ray)
+
+    # corner: chamfer, A typed 25, B from the field (10)
+    panel.cn_kind.setCurrentIndex(0); panel.cn_b.set_metres(0.01)
+    panel.arm("corner"); aim(P[2] * 0.97 + P[0] * 0.03)
+    assert tool.ghost["dim_labels"] == ("A", "B")
+    _type_len(app, vp, ui, 0.025); _key(app, vp, Qt.Key_Return)
+    assert tool.ghost["dims"][0] == pytest.approx(0.025)
+    _key(app, vp, Qt.Key_Return)
+    cs = ui.part_of(g)["corners"]
+    assert len(cs) == 1 and cs[0]["v"] == 2 and cs[0]["a"] == pytest.approx(0.025) and cs[0]["b"] == pytest.approx(0.01)
+    # notch on the first edge, 60 from its start
+    panel.arm("notch"); aim((P[0] + P[1]) / 2 + np.array([0.0, 0.005]))
+    assert len(tool.ghost["dims"]) == 2
+    _type_len(app, vp, ui, 0.06); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    nts = ui.part_of(g)["notches"]
+    assert len(nts) == 1 and nts[0]["edge"] == 0 and nts[0]["s"] == pytest.approx(0.06)
+    # lanced tab: ← typed 80 to its bend line's middle
+    panel.ln_w.set_metres(0.03); panel.ln_l.set_metres(0.04); panel.ln_rt.set_metres(0.015)
+    panel.ln_hole.set_metres(0.01)
+    c0 = sum(P) / len(P)
+    panel.arm("lance"); aim(c0 - np.array([0.0, 0.04]))
+    assert tool.ghost["ok"], tool.ghost["text"]
+    _type_len(app, vp, ui, 0.08); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    p2 = ui.part_of(g)
+    ln = [f for f in p2["flanges"] if f.get("line")]
+    assert len(ln) == 1
+    mid = (np.asarray(ln[0]["line"][0]) + np.asarray(ln[0]["line"][1])) / 2
+    assert mid[0] - min(q[0] for q in P) == pytest.approx(0.08)
+    assert any(int(h["panel"]) == ln[0]["id"] for h in p2.get("holes", []))
+    assert ui.M.checks(p2) == []

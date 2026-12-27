@@ -22,6 +22,7 @@ import math
 
 import numpy as np
 
+from . import cuts as CU
 from . import loft as LO
 from . import meshflat as MF
 from . import model as M
@@ -796,7 +797,7 @@ class Tool:
         self.vp.update()
         return True
 
-    DIM_MODES = ("hole", "form", "gusset", "rib")
+    DIM_MODES = ("hole", "form", "gusset", "rib", "corner", "notch", "lance")
 
     def take_keys(self):
         """With a placing tool armed and the pointer over the view, what is typed goes to
@@ -810,7 +811,7 @@ class Tool:
             vp.setFocus(Qt.OtherFocusReason)
 
     def end_dims(self):
-        self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
+        self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None, "vals": {}}
         self._dim_rects = []
 
     def refresh_ghost(self):
@@ -851,20 +852,27 @@ class Tool:
                     v = from_number(float(d["buf"]), doc_unit())
                 except ValueError:
                     d["buf"] = ""; self.vp.update(); return True
+                nd = len(self.ghost["dims"])
+                if self.ghost.get("dim_labels"):              # sizes (a chamfer, a radius): one each
+                    d.setdefault("vals", {})[d["target"]] = v
+                    d["buf"] = ""
+                    d["target"] = (d["target"] + 1) % nd
+                    self.refresh_ghost()
+                    return True
                 axis = 0 if d["target"] < 2 else 1
                 d["locks"][axis] = ("lo" if d["target"] % 2 == 0 else "hi", v)
                 d["buf"] = ""
-                d["target"] = (d["target"] + 2) % len(self.ghost["dims"])   # on to the other direction
+                d["target"] = (d["target"] + 2) % nd         # on to the other direction
                 self.refresh_ghost()
                 return True
-            if d["frozen"] is not None or d["locks"]:
+            if d["frozen"] is not None or d["locks"] or d.get("vals"):
                 ray = d["frozen"] or getattr(self, "last_ray", None)
                 if ray is not None:
                     self.panel.pick(*ray)
                 self.end_dims(); self.ghost = None; self.vp.update()
                 return True
             return False
-        if k == Qt.Key_Escape and (d["buf"] or d["locks"] or d["frozen"] is not None):
+        if k == Qt.Key_Escape and (d["buf"] or d["locks"] or d.get("vals") or d["frozen"] is not None):
             self.end_dims(); self.refresh_ghost()
             return True
         return False
@@ -980,10 +988,14 @@ class Tool:
         if dims is not None:
             d = self.dims
             parts = []
-            for k, (arrow, val) in enumerate(zip(("←", "→", "↓", "↑"), dims)):
-                axis = 0 if k < 2 else 1
-                lock = d["locks"].get(axis)
-                fixed = lock is not None and lock[0] == ("lo" if k % 2 == 0 else "hi")
+            names = gh.get("dim_labels") or ("←", "→", "↓", "↑")
+            for k, (arrow, val) in enumerate(zip(names, dims)):
+                if gh.get("dim_labels"):
+                    fixed = k in d.get("vals", {})
+                else:
+                    axis = 0 if k < 2 else 1
+                    lock = d["locks"].get(axis)
+                    fixed = lock is not None and lock[0] == ("lo" if k % 2 == 0 else "hi")
                 if k == d["target"] and d["buf"]:
                     s_ = f"{arrow} {d['buf']}▏"
                 else:
@@ -1201,6 +1213,22 @@ class Tool:
             return T("A hole lost its face (the flange was removed)")
         if code == "hole_bend":
             return T("A hole too near a bend: it will deform (keep {v} from the bend)", v=fmt_fine(val))
+        if code == "corner_bend":
+            return T("A corner at a bend cannot be cut")
+        if code == "corner_size":
+            return T("A corner cut too big for its edges (or a corner that is not convex)")
+        if code == "corner_clash":
+            return T("A corner cut takes off a notch, a tab or a relief on its edges")
+        if code == "notch_flange":
+            return T("A notch on an edge that carries a flange")
+        if code == "notch_edge":
+            return T("A notch too near the end of its edge (keep a thickness)")
+        if code == "notch_overlap":
+            return T("Two notches too close together")
+        if code == "notch_size":
+            return T("A notch needs a width and a depth")
+        if code == "lance_edge":
+            return T("The lanced tab's cut must stay inside its face, a thickness from its border")
         if code == "text":
             return val
         return code
@@ -1261,7 +1289,7 @@ class DragFilter:
         if ev.type() == QEvent.ShortcutOverride:
             if (ev.text() and (ev.text().isdigit() or ev.text() in ".,-")) or k in (
                     Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) \
-                    or (k == Qt.Key_Escape and (tl.dims["buf"] or tl.dims["locks"]
+                    or (k == Qt.Key_Escape and (tl.dims["buf"] or tl.dims["locks"] or tl.dims.get("vals")
                                                or tl.dims["frozen"] is not None)):
                 ev.accept(); return True
             return False
@@ -1616,6 +1644,55 @@ def make_panel(app):
                            "flange's side; it starts past the bend."))
             tip.setWordWrap(True); tip.setStyleSheet("color:#555"); f.addRow(tip)
 
+            # cuts: corners, edge notches, lanced tabs
+            g, f = self._section(T("Cuts"), "cuts", QFormLayout, False); lay.addWidget(g)
+            self.cn_kind = QComboBox()
+            self.cn_kind.addItem(T("Chamfer"), "chamfer"); self.cn_kind.addItem(T("Round"), "round")
+            self.cn_a = L(0.01, 0.0005, 10.0); self.cn_b = L(0.01, 0.0005, 10.0); self.cn_r = L(0.01, 0.0005, 10.0)
+            self.cn_a.setToolTip(T("Along the edge before the corner (going round the face)."))
+            self.cn_b.setToolTip(T("Along the edge after the corner."))
+            f.addRow(T("Corner"), self.cn_kind)
+            f.addRow(T("Chamfer A"), self.cn_a)
+            f.addRow(T("Chamfer B"), self.cn_b)
+            f.addRow(T("Corner radius"), self.cn_r)
+            self.btn_corner = QPushButton(icon("corner"), T("Corner: click near a corner"))
+            self.btn_corner.setToolTip(T("Breaks a corner of a face (the base's, or a flange's free end). "
+                                         "Click the same corner again to change it; 0 removes it."))
+            f.addRow(self.btn_corner)
+            self.nt_shape = QComboBox()
+            self.nt_shape.addItem(T("Square notch"), "rect"); self.nt_shape.addItem(T("U notch"), "u")
+            self.nt_w = L(0.004, 0.0005, 1.0); self.nt_d = L(0.01, 0.0005, 1.0)
+            f.addRow(T("Notch"), self.nt_shape)
+            f.addRow(T("Notch width"), self.nt_w)
+            f.addRow(T("Notch depth"), self.nt_d)
+            self.btn_notch = QPushButton(icon("notch"), T("Notch: click near a free edge"))
+            f.addRow(self.btn_notch)
+            self.ln_w = L(0.04, 0.002, 5.0); self.ln_l = L(0.05, 0.002, 5.0); self.ln_rt = L(0.02, 0.0, 5.0)
+            self.ln_g = L(0.0, 0.0, 0.1); self.ln_hole = L(0.0, 0.0, 5.0)
+            self.ln_ang = QDoubleSpinBox(); self.ln_ang.setRange(1.0, 180.0); self.ln_ang.setValue(90.0)
+            self.ln_ang.setSuffix("°"); self.ln_ang.setDecimals(1)
+            self.ln_dir = QComboBox()
+            for k_, lab in (("up", T("Away from the bend")), ("down", T("Toward the bend")),
+                            ("right", T("Sideways, one way")), ("left", T("Sideways, the other way"))):
+                self.ln_dir.addItem(lab, k_)
+            self.ln_dir.setToolTip(T("On the base: along its second side (up), against it, or along its first side."))
+            self.ln_flip = QCheckBox(T("Folded to the other side"))
+            self.ln_g.setToolTip(T("Width of the cut round the tongue. 0: the thickness."))
+            self.ln_rt.setToolTip(T("Radius of the tongue's end corners; half its width: a round end."))
+            self.ln_hole.setToolTip(T("A round hole in the tongue's end. 0: none."))
+            f.addRow(T("Tongue width"), self.ln_w)
+            f.addRow(T("Tongue length"), self.ln_l)
+            f.addRow(T("End radius"), self.ln_rt)
+            f.addRow(T("Cut width"), self.ln_g)
+            f.addRow(T("Hole Ø in the tongue"), self.ln_hole)
+            f.addRow(T("Bend angle"), self.ln_ang)
+            f.addRow(T("Tongue points"), self.ln_dir)
+            f.addRow(self.ln_flip)
+            self.btn_lance = QPushButton(icon("lance"), T("Lanced tab: click on a flat face"))
+            self.btn_lance.setToolTip(T("A U cut in the face, the tongue folded out along its bend line. "
+                                        "The dimensions go to the middle of the bend line."))
+            f.addRow(self.btn_lance)
+
             # forming: louvres, embosses
             g, f = self._section(T("Forming"), "forming", QFormLayout, False); lay.addWidget(g)
             self.fm_kind = QComboBox()
@@ -1719,6 +1796,9 @@ def make_panel(app):
             self.btn_hem.clicked.connect(lambda *_a: self.arm("hem"))
             self.btn_jog.clicked.connect(lambda *_a: self.arm("jog"))
             self.btn_form.clicked.connect(lambda *_a: self.arm("form"))
+            self.btn_corner.clicked.connect(lambda *_a: self.arm("corner"))
+            self.btn_notch.clicked.connect(lambda *_a: self.arm("notch"))
+            self.btn_lance.clicked.connect(lambda *_a: self.arm("lance"))
             self.btn_form_clear.clicked.connect(lambda *_a: self.clear_forms())
             self.btn_bom.clicked.connect(lambda *_a: self.export_bom())
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
@@ -2285,6 +2365,9 @@ def make_panel(app):
             msg = {"hinge1": T("Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). "
                                "Two plates selected: the hinge joins them."),
                    "hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
+                   "corner": T("Click near a corner of a face (Esc: cancel)."),
+                   "notch": T("Click near a free edge: it gets the notch (Esc: cancel)."),
+                   "lance": T("Click on a flat face: the lanced tab goes there (Esc: cancel)."),
                    "jog": T("Click near a free edge: it gets the jog (Esc: cancel)."),
                    "form": T("Click on a flat face of a folded part to place the tools (Esc: cancel)."),
                    "hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
@@ -2320,7 +2403,8 @@ def make_panel(app):
             col = "#c0392b" if bad else "#1a7f4b"
             self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
 
-        TOOL_SECTIONS = ("new", "material", "loft", "holes", "reinf", "edges", "forming", "assembly", "rules")
+        TOOL_SECTIONS = ("new", "material", "loft", "holes", "reinf", "edges", "cuts", "forming", "assembly",
+                         "rules")
 
         def focus_section(self, key):
             """Open the settings a toolbar button needs and fold the other tool sections away,
@@ -2438,6 +2522,13 @@ def make_panel(app):
                 plan = self._plan_edge(O, D, mode)
                 if plan is None or plan.get("why"):
                     self._say(plan["why"] if plan else T("Click near a free edge of a folded part."))
+                    return None
+                self.tool.commit(plan["group"], plan["new"]); self.refresh()
+                return plan["group"]
+            if mode in ("corner", "notch", "lance"):
+                plan = self._plan_cut(O, D, mode)
+                if plan is None or plan.get("why"):
+                    self._say(plan["why"] if plan else T("No flat face of a folded sheet part there."))
                     return None
                 self.tool.commit(plan["group"], plan["new"]); self.refresh()
                 return plan["group"]
@@ -2645,6 +2736,112 @@ def make_panel(app):
             out["new"] = new
             return out
 
+        def _new_problem(self, part, new):
+            """The first problem ``new`` has that ``part`` had not, as text (None: none)."""
+            seen = {(c, repr(v)) for c, _f, v in M.checks(part)}
+            for c, _f, v in M.checks(new):
+                if (c, repr(v)) not in seen and c not in ("collision",):
+                    return Tool.reason_text((c, v))
+            return None
+
+        def _plan_cut(self, O, D, mode):
+            """A corner broken, a notch in an edge or a lanced tab where the pointer is:
+            ``{"group", "new", "why", "lines", "text", "dims", "dim_labels"}``."""
+            hit = self._hit(O, D, ("folded",))
+            if hit is None:
+                return None
+            g, part, h = hit
+            pid, uv = h[1], np.asarray(h[2], float)
+            pans, bends = M.panels(part)
+            pan = pans[pid]
+            vals = self.tool.dims.get("vals", {})
+            out = {"group": g, "why": None, "lines": [], "text": ""}
+            if mode == "corner":
+                n = len(pan.poly)
+                if pan.flange is not None and pan.flange.get("line") is not None:
+                    out["why"] = T("A lanced tab's corners: set its end radius instead."); return out
+                cand = [v for v in range(n) if pan.flange is None or v not in (0, 1)]
+                taken = {f["edge"] for f in M.children(part, pid)}
+                cand = [v for v in cand if v not in taken and (v - 1) % n not in taken]
+                if not cand:
+                    out["why"] = T("No free corner on that face (a flange or a bend on its edges)."); return out
+                v = min(cand, key=lambda k: float(np.linalg.norm(np.asarray(pan.poly[k], float) - uv)))
+                kind = self.cn_kind.currentData()
+                if kind == "chamfer":
+                    c = {"panel": pid, "v": v, "kind": "chamfer", "a": vals.get(0, self.cn_a.metres()),
+                         "b": vals.get(1, self.cn_b.metres())}
+                    out["dims"] = (c["a"], c["b"]); out["dim_labels"] = ("A", "B")
+                    out["text"] = T("Chamfer")
+                else:
+                    c = {"panel": pid, "v": v, "kind": "round", "r": vals.get(0, self.cn_r.metres())}
+                    out["dims"] = (c["r"],); out["dim_labels"] = ("R",)
+                    out["text"] = T("Round corner")
+                new = copy.deepcopy(part)
+                new["corners"] = [x for x in new.get("corners", []) if (int(x["panel"]), int(x["v"])) != (pid, v)]
+                zero = (kind == "chamfer" and min(c["a"], c["b"]) <= 1e-9) or (kind == "round" and c["r"] <= 1e-9)
+                if not zero:
+                    new["corners"].append(c)
+                P = np.asarray(pan.poly[v], float)
+                A = np.asarray(pan.poly[(v - 1) % n], float); B = np.asarray(pan.poly[(v + 1) % n], float)
+                cut = None if zero else CU.corner_cut(pan.poly, v, c)
+                if not zero and cut is None:
+                    out["why"] = T("That corner is too small for this cut (or not convex).")
+                if cut is not None:
+                    pts = cut[0]
+                    out["lines"] = [[pan.world(q) for q in pts], [pan.world(pts[0]), pan.world(P), pan.world(pts[-1])]]
+                else:
+                    out["lines"] = [[pan.world(A), pan.world(P), pan.world(B)]]
+                if zero:
+                    out["text"] = T("Corner put back square")
+                out["why"] = out["why"] or self._new_problem(part, new)
+                out["new"] = new
+                return out
+            if mode == "notch":
+                i = FT.nearest_free_edge(part, pid, uv)
+                if i is None:
+                    out["why"] = T("That face has no free edge left."); return out
+                a, b = pan.edge(i)
+                Lg = float(np.linalg.norm(b - a)); e = (b - a) / Lg
+                s0 = float((uv - a) @ e)
+                c2, dist = self._snap_row([(0.0, 0.0), (Lg, 0.0), (Lg, 1.0), (0.0, 1.0)], (s0, 0.5), (1.0, 0.0))
+                nt = {"panel": pid, "edge": i, "s": float(c2[0]), "w": self.nt_w.metres(),
+                      "d": self.nt_d.metres(), "shape": self.nt_shape.currentData()}
+                new = copy.deepcopy(part)
+                new.setdefault("notches", []).append(nt)
+                why = CU.notches_fit(new, pan, i, CU.notches_of(new, pid, i))
+                out["why"] = Tool.reason_text((why, None)) if why else self._new_problem(part, new)
+                out["lines"] = [[pan.world(q) for q in CU.notch_points(nt, a, b)]]
+                out["dims"] = (dist[0], dist[1])
+                out["text"] = T("Notch {w} × {d}", w=fmt_len(nt["w"]), d=fmt_len(nt["d"]))
+                out["new"] = new
+                return out
+            # lanced tab
+            if pan.flange is not None and pan.flange.get("line") is not None:
+                out["why"] = T("Not in a lanced tab's tongue."); return out
+            d2 = {"up": (0.0, 1.0), "down": (0.0, -1.0), "right": (1.0, 0.0), "left": (-1.0, 0.0)}[
+                self.ln_dir.currentData() or "up"]
+            c2, dist = self._snap_row(pan, uv, (d2[1] != 0 and 1.0 or 0.0, d2[0] != 0 and 1.0 or 0.0))
+            t = float(part["t"])
+            w, Lt, rt = self.ln_w.metres(), self.ln_l.metres(), self.ln_rt.metres()
+            gap = self.ln_g.metres() or t
+            ang = math.radians(self.ln_ang.value()) * (-1.0 if self.ln_flip.isChecked() else 1.0)
+            new, fid = CU.add_lance(part, pid, c2, d2, w, Lt, rt, gap, ang)
+            dh = self.ln_hole.metres()
+            if dh > 1e-9:
+                ry = Lt - max(rt, dh / 2 + t) if rt >= dh / 2 + t else Lt - dh / 2 - 2 * t
+                new = FT.add_holes(new, fid, [{"c": [w / 2, ry], "d": dh}])
+            npans, _nb = M.panels(new)
+            fl = new["flanges"][-1]
+            H = CU.lance_outline(new, fl)
+            out["lines"] = [[pan.world(q) for q in H],
+                            [npans[fid].world(q) for q in npans[fid].poly],
+                            [pan.world(np.asarray(q, float)) for q in fl["line"]]]
+            out["dims"] = dist
+            out["text"] = T("Lanced tab {w} × {l}", w=fmt_len(w), l=fmt_len(Lt))
+            out["why"] = self._new_problem(part, new)
+            out["new"] = new
+            return out
+
         def _plan_hinge1(self, O, D):
             """A hinge on the free edge nearest the click, with a new leaf beyond it."""
             hit = self._hit(O, D, ("folded",))
@@ -2764,6 +2961,13 @@ def make_panel(app):
                     return None
                 return {"lines": plan["lines"], "ok": not plan.get("why"),
                         "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""), "fill": True}
+            if mode in ("corner", "notch", "lance"):
+                plan = self._plan_cut(O, D, mode)
+                if plan is None:
+                    return None
+                return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": mode == "lance",
+                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""),
+                        "dims": plan.get("dims"), "dim_labels": plan.get("dim_labels")}
             if mode == "form":
                 plan = self._plan_forms(O, D)
                 if plan is None:
@@ -3083,6 +3287,9 @@ TOOLBAR = (
     None,
     ("hem", "Hem", "hem", "edges", "hem"),
     ("jog", "Jog", "jog", "edges", "jog"),
+    ("corner", "Corner: chamfer or round", "corner", "cuts", "corner"),
+    ("notch", "Notch in an edge", "notch", "cuts", "notch"),
+    ("lance", "Lanced tab", "lance", "cuts", "lance"),
     ("gusset", "Welded gussets", "gusset", "reinf", "gusset"),
     ("rib", "Pressed ribs", "rib", "reinf", "rib"),
     None,

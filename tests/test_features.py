@@ -383,3 +383,94 @@ def test_gussets_and_ribs_at_given_distances():
     q = FT.add_ribs(part, fid, 1, at=[0.06])
     span = float(np.linalg.norm(B - A))
     assert M.flange_by_id(q, fid)["ribs"][0]["at"] * span == pytest.approx(0.06)
+
+
+# --------------------------------------------------------------------------- cuts
+def _closed(V, F):
+    c = {}
+    for f in F:
+        for i in range(len(f)):
+            k = (f[i], f[(i + 1) % len(f)]); c[k] = c.get(k, 0) + 1
+    return all(v == 1 and c.get((k[1], k[0])) == 1 for k, v in c.items())
+
+
+def _volume(V, F):
+    V = np.asarray(V, float); s = 0.0
+    for f in F:
+        for i in range(1, len(f) - 1):
+            s += float(V[f[0]] @ np.cross(V[f[i]], V[f[i + 1]]))
+    return s / 6
+
+
+def _flat_area(part):
+    pts, loops, _l = M.flat_pieces(part)
+    a = 0.0
+    for lp in loops:
+        P = pts[lp]
+        a += 0.5 * abs(float(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1])))
+    return a
+
+
+def test_corner_cuts_chamfer_and_round():
+    from sheetmetal import cuts as CU
+    p = M.rectangle(0.3, 0.2)
+    p["corners"] = [{"panel": 0, "v": 2, "kind": "chamfer", "a": 0.05, "b": 0.03},
+                    {"panel": 0, "v": 0, "kind": "round", "r": 0.02}]
+    pts, loops, _l = M.flat_pieces(p)
+    area = _flat_area(p)
+    want = 0.3 * 0.2 - 0.05 * 0.03 / 2 - (1 - math.pi / 4) * 0.02 ** 2
+    assert area == pytest.approx(want, rel=2e-3)                 # the arc is a polygon
+    assert M.checks(p) == []
+    p["corners"].append({"panel": 0, "v": 1, "kind": "round", "r": 0.5})
+    assert any(c == "corner_size" for c, _f, _v in M.checks(p))
+    assert CU.corner_cut([[0, 0], [1, 0], [1, 1], [0, 1]], 1, {"kind": "chamfer", "a": 0.1, "b": 0.2})[1:] == (0.1, 0.2)
+
+
+def test_edge_notches_cut_the_outline():
+    p = M.rectangle(0.3, 0.2)
+    p["notches"] = [{"panel": 0, "edge": 0, "s": 0.1, "w": 0.004, "d": 0.02, "shape": "rect"},
+                    {"panel": 0, "edge": 0, "s": 0.2, "w": 0.004, "d": 0.02, "shape": "u"}]
+    a = _flat_area(p)
+    u = 0.004 * (0.02 - 0.002) + math.pi * 0.002 ** 2 / 2
+    assert a == pytest.approx(0.06 - 0.004 * 0.02 - u, rel=1e-4)
+    assert M.checks(p) == []
+    p["notches"].append({"panel": 0, "edge": 0, "s": 0.201, "w": 0.004, "d": 0.02})
+    assert any(c == "notch_overlap" for c, _f, _v in M.checks(p))
+
+
+def test_lanced_tab_folds_out_and_flattens_back():
+    from sheetmetal import cuts as CU
+    p = M.rectangle(0.3, 0.2, t=0.002, r=0.004)
+    q, fid = CU.add_lance(p, 0, (0.15, 0.05), (0.0, 1.0), 0.04, 0.05, 0.02, 0.002, math.pi / 2)
+    assert M.checks(q) == []
+    V, F = M.solid(q)
+    assert _closed(V, F)
+    assert _volume(V, F) == pytest.approx(_flat_area(q) * 0.002, rel=3e-3)
+    # the flat pattern is the plate less only the cut round the tongue
+    cut = 0.3 * 0.2 - _flat_area(q)
+    assert 0 < cut < 0.002 * (0.04 + 2 * 0.06 + 0.02)
+    # folded: the tongue stands up off the plate, 90° about its bend line
+    pans, _b = M.panels(q)
+    assert abs(float(pans[fid].Y @ pans[0].N)) == pytest.approx(1.0, abs=1e-9)
+    # outside its face: refused
+    r_, _ = CU.add_lance(p, 0, (0.15, 0.17), (0.0, 1.0), 0.04, 0.05, 0.02, 0.002, math.pi / 2)
+    assert any(c == "lance_edge" for c, _f, _v in M.checks(r_))
+    assert M.free_edges(q, fid) == []
+
+
+def test_bracket_box_with_every_cut():
+    """A box like a classic sheet-metal exercise: walls with a corner cut, ears with
+    holes and round corners, lanced tabs with a hole, slots, notches: no problem, closed
+    solid, folded volume = flat area × t, and the DXF has its cuts and bends."""
+    import os, sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from bracket_box import bracket
+    from sheetmetal import dxf
+    for sg in (1.0, -1.0):
+        p = bracket(sg)
+        assert M.checks(p) == [], sg
+        V, F = M.solid(p)
+        assert _closed(V, F)
+        assert _volume(V, F) == pytest.approx(_flat_area(p) * 0.002, rel=3e-3)
+    txt = dxf.dxf_text(bracket(1.0))
+    assert txt.count("HOLE") >= 8 and "BEND" in txt

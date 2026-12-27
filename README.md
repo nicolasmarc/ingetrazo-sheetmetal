@@ -30,7 +30,7 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 **Perçages et lumières** : trous ronds ou lumières rectangulaires, seuls ou en ligne (nombre, entraxe), placés d'un clic sur une face plane (tôle pliée ou tôle faite de faces) ou sur un lissage (ancrés sur la tôle, ils suivent ses déplacements). Refusés s'ils débordent de la face ou se chevauchent ; signalés s'ils sont trop près d'un pli (r + 2 t).
 
-**Bords** : ourlets plat, ouvert ou goutte d'eau ; décrochements ; bord sur arête de pli. **Formage** : ouïes et emboutis (calque FORM au développé).
+**Bords** : ourlets plat, ouvert ou goutte d'eau ; décrochements ; bord sur arête de pli. **Formage** : ouïes et emboutis (calque FORM au développé). **Découpes** : coins chanfreinés ou arrondis, encoches carrées ou en U dans un côté libre, languettes découpées-pliées (découpe en U dans une face, languette relevée suivant sa ligne de pli, perçage au bout).
 
 **Renforts** : goussets soudés (plaques triangulaires dans l'angle d'un pli, coin chanfreiné pour dégager le rayon ; chacun est une pièce avec son développé) et nervures embouties en travers d'un pli (montrées sur le modèle, repérées au développé, calque RIB ; la nervure étire un peu le métal, le développé garde le pli simple).
 
@@ -72,7 +72,7 @@ Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thicknes
 
 **Holes and slots**: round holes or rectangular slots, alone or in a row (count, pitch), placed with a click on a flat face (folded parts and parts made from faces) or on a loft (anchored on the sheet, they follow it when it moves). Refused when they cross the face's border or overlap; flagged when too near a bend (r + 2 t).
 
-**Edges**: flat, open or teardrop hems; jogs; flange on the edge of a bend. **Forming**: louvres and embosses (FORM layer in the flat pattern).
+**Edges**: flat, open or teardrop hems; jogs; flange on the edge of a bend. **Forming**: louvres and embosses (FORM layer in the flat pattern). **Cuts**: chamfered or rounded corners, square or U notches in a free edge, lanced tabs (a U cut in a face, the tongue folded out along its bend line, a hole at its end).
 
 **Reinforcement**: welded gussets (triangular plates in a bend's corner, corner cut to clear the radius; each is a part with its own flat pattern) and pressed ribs across a bend (shown on the model, marked on the flat pattern, RIB layer; the rib stretches the metal a little, the flat pattern keeps the plain bend).
 

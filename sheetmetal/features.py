@@ -954,6 +954,9 @@ def edge_points(part, pan, i, a, b, flat=True):
         if dep > 1e-9:
             for s0, s1 in hg["other"]:
                 groups.append([a + e * s0, a + e * s0 - o * dep, a + e * s1 - o * dep, a + e * s1])
+    from . import cuts as CU
+    for nt in CU.notches_of(part, pan.id, i):
+        groups.append(CU.notch_points(nt, a, b))
     groups = [g for g in groups if g]
     groups.sort(key=lambda g: float((np.asarray(g[0]) - a) @ e))
     out = []
