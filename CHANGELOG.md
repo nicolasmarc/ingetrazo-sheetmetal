@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6 — not released
+
+FR : retours pliés vers l'intérieur (Maj + flèche bleue en haut d'un mur) coupés d'onglet dans les angles, selon la bissectrice de l'angle de la base (45° dans un angle droit), avec un jeu d'une demi-épaisseur ; « joint plat » reste au choix (Bords → Retours intérieurs dans un angle). Un bord peut avoir des bouts biais (`taper`).
+
+EN: lips folded inward (Shift + blue arrow at a wall's top) mitred in the corners, along the base corner's bisector (45° in a square corner), with half a thickness of clearance; "butt joint" still on offer (Edges → Inward lips in a corner). A flange may have slanted ends (`taper`).
+
 ## 0.3.5 — not released
 
 FR : Maj sur les flèches jaunes aussi (tous les côtés de la base poussés ou tirés ensemble, ou tous les murs à la même hauteur). Maj sur la flèche bleue du haut d'un mur plie le haut de tous les murs (et non plus les côtés de ce mur, qui rentraient dans les murs voisins) ; vers l'intérieur, un retour sur deux est raccourci pour qu'ils se croisent à joint plat dans les angles au lieu de se chevaucher.

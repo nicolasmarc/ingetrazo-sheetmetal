@@ -331,10 +331,28 @@ def test_shift_lips_on_every_wall_do_not_cross():
     p = M.fold_all(M.rectangle(0.3, 0.2, t=0.002), 0, 0, math.pi / 2, 0.06)
     assert len(p["flanges"]) == 4 and M.collisions(p) == []
     wall = p["flanges"][0]["id"]
-    for sg in (1.0, -1.0):                                   # inward lips, then outward
-        q = M.fold_all(p, wall, 2, sg * math.pi / 2, 0.02)
+    for sg, corner in ((1.0, "miter"), (1.0, "butt"), (-1.0, "miter"), (-1.0, "butt")):
+        q = M.fold_all(p, wall, 2, sg * math.pi / 2, 0.02, corner)
         assert len(q["flanges"]) == 8
         assert M.collisions(q) == [] and M.checks(q) == []
         assert _closed(*M.solid(q))
     one = M.fold_all(p, wall, 1, math.pi / 2, 0.02)          # a wall's side: only that one
     assert len(one["flanges"]) == 5
+
+
+
+def test_mitred_lips_follow_the_corner_bisector():
+    base = M.new_plate((0, 0, 0), (1, 0, 0), (0, 1, 0), [(0, 0), (0.3, 0), (0.25, 0.2), (0.05, 0.2)], t=0.002)
+    p = M.fold_all(base, 0, 0, math.pi / 2, 0.06)
+    wall = p["flanges"][0]["id"]
+    pans, _b = M.panels(p)
+    cen = np.mean([pans[0].world(q) for q in pans[0].poly], axis=0)
+    s = 1.0 if float(pans[wall].N @ (cen - pans[wall].O)) > 0 else -1.0
+    q = M.fold_all(p, wall, 2, s * math.pi / 2, 0.03, "miter")
+    assert M.collisions(q) == [] and _closed(*M.solid(q))
+    lip0 = q["flanges"][4]
+    a = math.atan2(0.2, 0.05)                                  # the base's angle at vertex 0... and 1
+    assert sorted(lip0["taper"]) == pytest.approx(sorted([0.03 / math.tan(a / 2)] * 2), rel=1e-6)
+    # all the material of the lips is kept but the corner triangles
+    flat_m = M.flat_report(q)["area"]; flat_b = M.flat_report(M.fold_all(p, wall, 2, s * math.pi / 2, 0.03, "butt"))["area"]
+    assert flat_m > flat_b

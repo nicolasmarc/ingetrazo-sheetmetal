@@ -299,6 +299,10 @@ FR = {
     'Two bends close together: the edge steps aside by the offset (between mid-surfaces), then goes on parallel.': 'Deux plis rapprochés : le bord se décale de la hauteur (entre fibres neutres), puis repart parallèle.',
     '{n} hems': '{n} ourlets',
     '{n} louvres or embosses': '{n} ouïes ou emboutis',
+    'Mitred (bisector, 45° in a square corner)': "Coupe d'onglet (bissectrice, 45° dans un angle droit)",
+    'Butt joint': 'Joint plat',
+    "Shift + blue arrow on a wall's top, folded inward: how the lips of two walls meet in a corner.": "Maj + flèche bleue en haut d'un mur, plié vers l'intérieur : comment les retours de deux murs se rejoignent dans un angle.",
+    'Inward lips in a corner': 'Retours intérieurs dans un angle',
 }
 
 ES = {
@@ -557,6 +561,10 @@ ES = {
     'Two bends close together: the edge steps aside by the offset (between mid-surfaces), then goes on parallel.': 'Dos dobleces juntos: el borde se desplaza la altura (entre fibras neutras) y sigue paralelo.',
     '{n} hems': '{n} dobladillos',
     '{n} louvres or embosses': '{n} persianas o embutidos',
+    'Mitred (bisector, 45° in a square corner)': 'Inglete (bisectriz, 45° en una esquina recta)',
+    'Butt joint': 'Junta a tope',
+    "Shift + blue arrow on a wall's top, folded inward: how the lips of two walls meet in a corner.": 'Mayús + flecha azul en lo alto de una pared, doblada hacia dentro: cómo se juntan las pestañas de dos paredes en una esquina.',
+    'Inward lips in a corner': 'Pestañas interiores en una esquina',
 }
 
 TABLES = {"fr": FR, "es": ES}

@@ -129,7 +129,8 @@ def flange_geometry(part, parent, f):
     pan.id = f["id"]; pan.flange = f
     w = float(np.linalg.norm(b1 - a1)); L = float(f["length"])
     eb = float(f.get("eb", 0.0)); ea = float(f.get("ea", 0.0))
-    pan.poly = [[-eb, 0.0], [w + ea, 0.0], [w + ea, L], [-eb, L]]
+    ta, tb = (float(x) for x in f.get("taper", (0.0, 0.0)))      # mitred ends (lips in a corner)
+    pan.poly = [[-eb, 0.0], [w + ea, 0.0], [w + ea - tb, L], [-eb + ta, L]]
     pan.attach = (np.array([0.0, 0.0]), np.array([w, 0.0]))
     Eb = parent.world(b1)
     pan.O = Eb + d3 * Rm * math.sin(phi) + s * n3 * Rm * (1 - math.cos(phi))
@@ -675,12 +676,13 @@ def siblings(part, fid):
     return sorted(children(part, par), key=lambda f: f["edge"])
 
 
-def fold_all(part, pid, edge, angle, length):
+def fold_all(part, pid, edge, angle, length, corner="miter"):
     """Shift + fold: on the base, every free edge; on a flange's far edge, the far edge of
     every flange beside it (all the walls' tops at once). Returns the new part.
 
-    Lips folded inward over the box meet in its corners: every other one is shortened at
-    both ends so they butt instead of crossing."""
+    Lips folded inward over the box meet in its corners: ``corner="miter"`` cuts each one
+    along the corner's bisector (45° in a square corner), ``"butt"`` shortens every other
+    one at both ends so they butt instead of crossing."""
     if pid == 0:
         p = part
         for e in free_edges(part, 0):
@@ -698,13 +700,36 @@ def fold_all(part, pid, edge, angle, length):
     inward = float((me.N * side) @ (cen - me.O)) > 0
     t = float(part["t"])
     p = part
+    walls_on = {f["edge"] for f in sib}
+    base_mitre = corner == "miter" and flange_by_id(part, pid)["parent"] == 0
+    poly = np.asarray(part["base"]["poly"], float); nb = len(poly)
+
+    def half_cot(v):                              # cot(α/2) at base vertex v (α inside angle)
+        a = poly[v - 1] - poly[v]; b = poly[(v + 1) % nb] - poly[v]
+        ca = float(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b))
+        al = math.acos(max(-1.0, min(1.0, ca)))
+        return 1.0 / math.tan(al / 2) if al > 1e-6 else 0.0
+
     for k, f in enumerate(sib):
         pan = pans[f["id"]]
         s = 1.0 if float(pan.N @ (cen - pan.O)) > 0 else -1.0
         s = s if inward else -s
         p, nf = add_flange_auto(p, f["id"], 2, s * abs(angle), length)
-        if inward and len(sib) > 1 and k % 2 == 1:
-            g = flange_by_id(p, nf)
+        if not inward or len(sib) < 2:
+            continue
+        g = flange_by_id(p, nf)
+        if base_mitre:
+            i = f["edge"]
+            gap = t / 2
+            # the lip's X = 0 end stands over base vertex i + 1, its far end over vertex i
+            ta = float(length) * half_cot((i + 1) % nb) if ((i + 1) % nb) in walls_on else 0.0
+            tb = float(length) * half_cot(i) if ((i - 1) % nb) in walls_on else 0.0
+            g["taper"] = [ta, tb]
+            if ta:
+                g["ib"] = gap
+            if tb:
+                g["ia"] = gap
+        elif k % 2 == 1:
             cut = float(g.get("r", p["r"])) + t / 2 + float(length) + t
             g["ia"] = cut; g["ib"] = cut
     return p

@@ -573,7 +573,12 @@ class Tool:
         if h["kind"] == "fold":
             L, why = rules.clamp_length(part, value)
             if h.get("all"):
-                return M.fold_all(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L), L, why
+                corner = "miter"
+                try:
+                    corner = self.panel.lip_corner.currentData() or "miter"
+                except Exception:                            # noqa: BLE001
+                    pass
+                return M.fold_all(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L, corner), L, why
             p, _fid = M.add_flange_auto(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L)
             return p, L, why
         if h["kind"] == "side":
@@ -1341,6 +1346,16 @@ def make_panel(app):
             f.addRow(self.btn_jog)
             self.edge_flip = QCheckBox(T("To the other side"))
             f.addRow(self.edge_flip)
+            self.lip_corner = QComboBox()
+            self.lip_corner.addItem(T("Mitred (bisector, 45° in a square corner)"), "miter")
+            self.lip_corner.addItem(T("Butt joint"), "butt")
+            self.lip_corner.setToolTip(T("Shift + blue arrow on a wall's top, folded inward: how the lips "
+                                         "of two walls meet in a corner."))
+            i_ = self.lip_corner.findData(_QS().value("sheetmetal/lip_corner", "miter") or "miter")
+            self.lip_corner.setCurrentIndex(i_ if i_ >= 0 else 0)
+            self.lip_corner.currentIndexChanged.connect(
+                lambda _i: _QS().setValue("sheetmetal/lip_corner", self.lip_corner.currentData()))
+            f.addRow(T("Inward lips in a corner"), self.lip_corner)
             tip = QLabel(T("A flange on the edge of a bend: the blue arrows near the far end of a "
                            "flange's side; it starts past the bend."))
             tip.setWordWrap(True); tip.setStyleSheet("color:#555"); f.addRow(tip)
