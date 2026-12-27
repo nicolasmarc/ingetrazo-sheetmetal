@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.15
+
+- FR : la saisie des cotes ne marchait qu'après avoir tapé dans un champ du panneau : quand le clavier restait sur la barre d'outils flottante (fenêtre à part) ou ailleurs, les chiffres n'arrivaient pas. Maintenant, pointeur sur la vue et outil armé, ce qui est tapé va aux cotes où que soit le clavier ; la fenêtre principale est réactivée au survol.
+- EN: typing dimensions only worked after typing in a field of the panel: when the keyboard stayed on the floating toolbar (its own window) or elsewhere, the digits never arrived. Now, with the pointer over the view and a tool armed, what is typed goes to the dimensions wherever the keyboard is; the main window is activated again on hover.
+
 ## 0.3.14
 
 - FR : la saisie des cotes ne marchait pas : le clavier restait sur le panneau (bouton ou champ) après avoir armé l'outil. Le clavier passe maintenant à la vue dès qu'un outil à cotes est armé et que le pointeur la survole. Les projets ouverts plus tard dans un onglet sont aussi suivis (glisser-tirer, aperçus, cotes).

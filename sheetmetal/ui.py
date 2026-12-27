@@ -297,6 +297,7 @@ class Tool:
         # the distances fixed so far ({axis: (side, metres)}), the ray the preview froze on
         self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
         self._dim_rects = []
+        self.in_view = False                  # the pointer is over the view
 
     # ---- the part under the tool
     @property
@@ -803,6 +804,9 @@ class Tool:
         from PySide6.QtCore import Qt
         vp = self.vp
         if self.mode in self.DIM_MODES and vp is not None and not vp.hasFocus():
+            win = vp.window()
+            if win is not None and not win.isActiveWindow():
+                win.activateWindow()                         # a floating toolbar had the keyboard
             vp.setFocus(Qt.OtherFocusReason)
 
     def end_dims(self):
@@ -1221,9 +1225,49 @@ class DragFilter:
                     traceback.print_exc()
                     return False
 
+        class _K(QObject):
+            """Application-wide: with the pointer over the view and a placing tool armed,
+            what is typed goes to its dimensions, wherever the keyboard is (a floating
+            toolbar's window, the panel's button or field)."""
+            def eventFilter(self, obj, ev):                   # noqa: N802
+                try:
+                    from PySide6.QtCore import QEvent
+                    if ev.type() not in (QEvent.ShortcutOverride, QEvent.KeyPress):
+                        return False
+                    tl = outer.tool
+                    if obj is tl.vp or not getattr(tl, "in_view", False):
+                        return False                         # the view's own filter has it
+                    return outer.dim_keys(ev)
+                except Exception:                            # noqa: BLE001
+                    return False
+
         self.tool = tool
         self.obj = _F()
+        self.keys_obj = _K()
         self._on = []                                        # the views it watches
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.instance().installEventFilter(self.keys_obj)
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    def dim_keys(self, ev):
+        """Typing a placement dimension (see :meth:`Tool.dim_key`). True if the key is used."""
+        from PySide6.QtCore import QEvent, Qt
+        tl = self.tool
+        if not (tl.mode in tl.DIM_MODES and tl.ghost and tl.ghost.get("dims")):
+            return False
+        k = ev.key()
+        if ev.type() == QEvent.ShortcutOverride:
+            if (ev.text() and (ev.text().isdigit() or ev.text() in ".,-")) or k in (
+                    Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) \
+                    or (k == Qt.Key_Escape and (tl.dims["buf"] or tl.dims["locks"]
+                                               or tl.dims["frozen"] is not None)):
+                ev.accept(); return True
+            return False
+        if tl.dim_key(ev):
+            ev.accept(); return True
+        return False
 
     def hook(self, app):
         """Watch every project's view: each tab has its own, the ones opened later too."""
@@ -1245,20 +1289,17 @@ class DragFilter:
         if t == QEvent.MouseButtonPress:
             return tl.press(ev)
         if t == QEvent.MouseMove:
+            tl.in_view = True
             return tl.move(ev)
+        if t in (QEvent.Leave, QEvent.Hide):
+            tl.in_view = False
+            return False
         if t == QEvent.MouseButtonRelease:
             return tl.release(ev)
         if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
             k = ev.key()
-            if tl.mode in tl.DIM_MODES and tl.ghost and tl.ghost.get("dims"):
-                if t == QEvent.ShortcutOverride:
-                    if (ev.text() and (ev.text().isdigit() or ev.text() in ".,-")) or k in (
-                            Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) \
-                            or (k == Qt.Key_Escape and (tl.dims["buf"] or tl.dims["locks"]
-                                                       or tl.dims["frozen"] is not None)):
-                        ev.accept(); return True
-                elif tl.dim_key(ev):
-                    ev.accept(); return True
+            if self.dim_keys(ev):
+                return True
             if k == Qt.Key_Escape and tl.picked and tl.drag is None and tl.mode is None:
                 if t == QEvent.KeyPress:
                     tl.picked = []; tl.vp.update()

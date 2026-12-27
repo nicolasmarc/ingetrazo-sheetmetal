@@ -914,3 +914,37 @@ def test_typing_reaches_the_dimensions_from_the_panel_and_in_a_new_tab(win):
         real_key(Qt.Key_Return); real_key(Qt.Key_Return)
         hs = ui.part_of(g).get("holes", [])
         assert len(hs) == 1 and hs[0]["c"][0] == pytest.approx(0.035), new_tab
+
+
+def test_typing_reaches_the_dimensions_when_the_keyboard_is_elsewhere(win):
+    """A floating toolbar or a panel field keeps the keyboard: with the pointer over the
+    view, digits still go to the dimensions; once it leaves, the field gets them again."""
+    app, w = win
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    b = ui.part_of(g)["base"]; O = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+    panel.hd.set_metres(0.01); panel.hn.setValue(1)
+    panel.arm("hole")
+    _mouse(app, vp, "move", tool.px([O + 0.2 * u + 0.1 * v])[0][0])
+    field = panel.hp
+    field.setFocus(); _pump(app, 0.05)                                  # keyboard kept elsewhere
+
+    def key(target, k, text=""):
+        for t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            QApplication.sendEvent(target, QKeyEvent(t, k, Qt.NoModifier, text))
+        _pump(app, 0.02)
+    before = field.text()
+    for ch in f"{ui.to_number(0.03, ui.doc_unit()):g}":
+        key(field, Qt.Key_0 + int(ch) if ch.isdigit() else Qt.Key_Period, ch)
+    assert field.text() == before and tool.dims["buf"]
+    key(field, Qt.Key_Return); key(field, Qt.Key_Return)
+    hs = ui.part_of(g).get("holes", [])
+    assert len(hs) == 1 and hs[0]["c"][0] == pytest.approx(0.03)
+    # pointer gone from the view: the field takes its digits
+    QApplication.sendEvent(vp, QEvent(QEvent.Leave))
+    assert tool.in_view is False
