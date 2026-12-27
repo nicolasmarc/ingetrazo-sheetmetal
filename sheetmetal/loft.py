@@ -130,6 +130,134 @@ def _plane(P):
     return c, n, u, np.cross(n, u)
 
 
+def _dedup(P, tol=1e-9):
+    out = [P[0]]
+    for q in P[1:]:
+        if np.linalg.norm(q - out[-1]) > tol:
+            out.append(q)
+    return np.array(out)
+
+
+def new_loft_open(bottom, top, t=0.002, material="steel", k=None) -> dict:
+    """A sheet loft between two OPEN curves drawn in the model (world points, metres, each
+    in drawing order). The sheet runs from the two curves' starts to their ends."""
+    A = np.asarray(bottom, float); B = np.asarray(top, float)
+    mat = rules.material(material)
+    return {"v": 1, "kind": "loft", "open": True, "t": float(t), "material": material,
+            "k": float(k) if k is not None else mat["k"], "r": mat["rmin"] * float(t),
+            "flat": False, "bottom3": A.tolist(), "top3": B.tolist(), "seam": 0,
+            "origin": [float(A[:, 0].mean()), float(A[:, 1].mean()),
+                       float(min(A[:, 2].min(), B[:, 2].min()))]}
+
+
+def _tangents(P):
+    """Unit tangent at each point of an open polyline (central differences)."""
+    T = np.zeros_like(P)
+    for i in range(len(P)):
+        a = P[max(i - 1, 0)]; b = P[min(i + 1, len(P) - 1)]
+        d = b - a
+        T[i] = d / max(np.linalg.norm(d), 1e-18)
+    return T
+
+
+def _open_walk(A, B):
+    """Rulings between two open curves: from the starts to the ends, each step along the
+    curve where the new ruling best holds both tangents in one plane (the developable
+    condition); a tie goes to the shorter ruling."""
+    tA, tB = _tangents(A), _tangents(B)
+
+    def err(i, j):
+        r = B[j] - A[i]; ln = np.linalg.norm(r)
+        c = np.cross(tA[i], tB[j]); lc = np.linalg.norm(c)
+        if ln < 1e-18:
+            return 0.0, 0.0
+        e = 0.0 if lc < 1e-9 else abs(float(np.dot(r / ln, c / lc))) * lc
+        return e, ln
+
+    seq = [(0, 0)]
+    i = j = 0
+    while i < len(A) - 1 or j < len(B) - 1:
+        if i == len(A) - 1:
+            j += 1
+        elif j == len(B) - 1:
+            i += 1
+        else:
+            ea, la = err(i + 1, j); eb, lb = err(i, j + 1)
+            if abs(ea - eb) > 1e-9:
+                if ea < eb:
+                    i += 1
+                else:
+                    j += 1
+            elif la <= lb:
+                i += 1
+            else:
+                j += 1
+        seq.append((i, j))
+    return seq
+
+
+def _open_by_chords(A, B):
+    """Rulings between two open convex curves, exact: each curve is closed by its chord, the
+    closed sheet between them is built with supporting planes, and the steps along the two
+    chords are left out. None when that does not give one strip from end to end."""
+    if len(A) < 2 or len(B) < 2:
+        return None
+    try:
+        part = {"bottom3": A.tolist(), "top3": B.tolist(), "seam": len(A) - 1, "segments": 0}
+        Ac, _na, Bc, _nb = sections(part)
+        Ac2, Bc2, seqc, _f = rulings(part)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+    def index_of(P, q):
+        d = np.linalg.norm(P - q, axis=1)
+        k = int(np.argmin(d))
+        return k if d[k] < 1e-9 else None
+
+    ia = [index_of(A, q) for q in Ac2]                   # None for the seam's middle point
+    ib = [index_of(B, q) for q in Bc2]
+    if any(x is None for x in ib):
+        return None
+    nA, nB = len(A) - 1, len(B) - 1
+
+    def on_chord(a0, a1, n):
+        return a0 is None or a1 is None or {a0, a1} == {0, n}
+
+    steps = []
+    for s_ in range(len(seqc) - 1):
+        (i0, j0), (i1, j1) = seqc[s_], seqc[s_ + 1]
+        if i1 != i0:
+            cut = on_chord(ia[i0], ia[i1], nA)
+        else:
+            cut = on_chord(ib[j0], ib[j1], nB)
+        steps.append(not cut)
+    if not any(steps):
+        return None
+    # the kept steps must form one run (round the loop)
+    n = len(steps)
+    starts = [k for k in range(n) if steps[k] and not steps[k - 1]]
+    if len(starts) != 1:
+        return None
+    k0 = starts[0]
+    out = []
+    k = k0
+    while steps[k % n]:
+        a, b = seqc[k % n]
+        out.append((ia[a], ib[b]))
+        k += 1
+        if k - k0 > n:
+            return None
+    a, b = seqc[k % n]
+    out.append((ia[a], ib[b]))
+    if any(x[0] is None for x in out):
+        return None
+    if out[0][0] != 0:                                    # run it from the curves' starts
+        out = out[::-1]
+    if out[0] != (0, 0) or out[-1] != (nA, nB):
+        return None
+    return out
+
+
 def new_loft_between(bottom, top, t=0.002, material="steel", k=None, seam=0) -> dict:
     """A sheet loft between two outlines drawn in the model (world points, metres):
     the lower one (along their mean normal) is the bottom."""
@@ -166,6 +294,15 @@ def sections(part):
     """``(A, nA, B, nB)``: the bottom outline (3D, counter-clockwise about ``nA``, starting at
     the seam point) and the top one (counter-clockwise about ``nB``, both normals facing the
     same way, ``nA`` towards the top)."""
+    if "bottom3" in part and part.get("open"):
+        A = _dedup(np.asarray(part["bottom3"], float)); B = _dedup(np.asarray(part["top3"], float))
+        if len(A) < 2 or len(B) < 2:
+            raise ValueError("a curve needs two points or more")
+        # the top runs the same way as the bottom (start with start, end with end)
+        if (np.linalg.norm(A[0] - B[-1]) + np.linalg.norm(A[-1] - B[0])
+                < np.linalg.norm(A[0] - B[0]) + np.linalg.norm(A[-1] - B[-1])):
+            B = B[::-1]
+        return A, None, B, None
     if "bottom3" in part:
         A = np.asarray(part["bottom3"], float); B = np.asarray(part["top3"], float)
         cA, nA, _u, _v = _plane(A); cB, nB, _u, _v = _plane(B)
@@ -222,6 +359,17 @@ def rulings(part):
     the bottom or along the top by one point. Each step's triangle lies in a plane that
     touches the sheet all along it, so the sheet is developable."""
     A, nA, B, nB = sections(part)
+    if part.get("open"):
+        seq = _open_by_chords(A, B)
+        if seq is None:
+            seq = _open_walk(A, B)
+        folds = []
+        for s_ in range(1, len(seq) - 1):
+            moved_a = seq[s_][0] != seq[s_ - 1][0]
+            moves_a = seq[s_ + 1][0] != seq[s_][0]
+            if moved_a != moves_a:
+                folds.append(s_)
+        return A, B, seq, folds
     sa = _supports(A, nA, B, nA)                         # for each bottom edge: a top point
     sb = _supports(B, nB, A, -nB)                        # for each top edge: a bottom point
     mA, mB = len(A), len(B)
@@ -343,10 +491,11 @@ def mid_surface(part):
         a, b, c = (P[i] for i in tri)
         nn = np.cross(b - a, c - a)
         cen = (a + b + c) / 3
-        # outward: away from the line joining the two section centres
+        # outward: away from the line joining the two section centres (an open sheet keeps
+        # the strip's own winding, the same for every triangle)
         ax = axis_t - axis_b; w = cen - axis_b
-        radial = w - ax * np.dot(w, ax) / np.dot(ax, ax)
-        if np.dot(nn, radial) < 0:
+        radial = w - ax * np.dot(w, ax) / max(np.dot(ax, ax), 1e-18)
+        if not part.get("open") and np.dot(nn, radial) < 0:
             tri = (tri[0], tri[2], tri[1]); nn = -nn
         out.append(tri)
         for i in tri:
@@ -395,7 +544,7 @@ def ruling_normals(part):
             acc += tn[s_ - 1]
         if s_ < len(tn):
             acc += tn[s_]
-        if s_ == 0 or s_ == S - 1:                      # the seam: both sides of it
+        if (s_ == 0 or s_ == S - 1) and not part.get("open"):   # the seam: both sides of it
             acc = tn[0] + tn[-1]
         normals[s_] = acc / max(np.linalg.norm(acc), 1e-18)
     return A, B, seq, normals
@@ -430,6 +579,11 @@ def _ruled_solid(part, t):
             faces.append([q for q in (a0b, a1b, a1t, a0t)])
         if b0t != b1t or b0b != b1b:                     # top rim wall
             faces.append([q for q in (b0t, b1t, b1b, b0b)])
+    if part.get("open"):                                   # the two end walls
+        for s_ in (0, S - 1):
+            (i0, j0), n0 = seq[s_], Nr[s_]
+            faces.append([vid(A[i0] + n0 * h), vid(B[j0] + n0 * h), vid(B[j0] - n0 * h),
+                          vid(A[i0] - n0 * h)])
     V = np.array(verts)
     # turn every face outward (a closed shell: compare with the mid point side)
     out = []

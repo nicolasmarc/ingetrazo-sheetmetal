@@ -947,7 +947,7 @@ def make_panel(app):
             f.addRow(T("Width"), self.w); f.addRow(T("Depth"), self.d)
             hint = QLabel(T("A flat face selected in the model is used as the plate's outline. "
                             "Two outlines selected (a rectangle and a circle, at two heights) "
-                            "make the sheet loft between them."))
+                            "make the sheet loft between them; two open curves too."))
             hint.setWordWrap(True); hint.setStyleSheet("color:#666"); gl.addWidget(hint)
 
             # material
@@ -1344,7 +1344,7 @@ def make_panel(app):
             out = []
             faces = [it for it in sel if hasattr(it, "vertices") and not hasattr(it, "mesh")]
             for f in faces:
-                out.append(([list(xyz(v)) for v in f.vertices], [f], []))
+                out.append(([list(xyz(v)) for v in f.vertices], [f], [], True))
             segs = []
             for it in sel:
                 if hasattr(it, "a") and hasattr(it, "b") and not hasattr(it, "vertices"):
@@ -1361,23 +1361,41 @@ def make_panel(app):
             for a, b, e in segs:
                 nxt.setdefault(a, []).append((b, e)); nxt.setdefault(b, []).append((a, e))
             used = set()
-            for start in list(nxt):
-                if any(id(e) in used for _b, e in nxt[start]) and all(id(e) in used for _b, e in nxt[start]):
-                    continue
-                loop = [start]; edges = []; prev = None; cur = start
+
+            def walk(start):
+                pts = [start]; edges = []; cur = start
                 while True:
                     cands = [(b, e) for b, e in nxt.get(cur, []) if id(e) not in used]
                     if not cands:
-                        break
+                        return pts, edges, False
                     b, e = cands[0]; used.add(id(e)); edges.append(e)
                     if b == start:
-                        out.append(([list(p) for p in loop], [], edges)); break
-                    loop.append(b); prev, cur = cur, b
+                        return pts, edges, True
+                    pts.append(b); cur = b
+
+            # open chains first, from one of their two ends
+            for start in [q for q, lst in nxt.items() if len(lst) == 1]:
+                if all(id(e) in used for _b, e in nxt[start]):
+                    continue
+                pts, edges, _closed = walk(start)
+                if len(pts) >= 2:
+                    out.append(([list(p) for p in pts], [], edges, False))
+            for start in list(nxt):
+                if all(id(e) in used for _b, e in nxt[start]):
+                    continue
+                pts, edges, closed = walk(start)
+                if closed:
+                    out.append(([list(p) for p in pts], [], edges, True))
             return out
 
         def create_loft(self):
             outlines = self._drawn_outlines()
             if len(outlines) == 2:
+                if outlines[0][3] != outlines[1][3]:
+                    self.info.setText("<span style='color:#c0392b'>" + T(
+                        "One outline is closed and the other open: select two closed outlines "
+                        "or two open curves.") + "</span>")
+                    return None
                 return self.loft_between(outlines)
             if len(outlines) == 1 or len(outlines) > 2:
                 self.info.setText("<span style='color:#c0392b'>" + T(
@@ -1399,10 +1417,13 @@ def make_panel(app):
             outlines are used up (one undo step brings them back)."""
             from core.history import SnapshotImport
             s = self.settings()
-            (pa, fa, ea), (pb, fb, eb) = sorted(outlines, key=lambda o: np.mean(np.asarray(o[0])[:, 2]))
+            (pa, fa, ea, closed), (pb, fb, eb, _c2) = sorted(outlines, key=lambda o: np.mean(np.asarray(o[0])[:, 2]))
             try:
-                part = LO.new_loft_between(pa, pb, t=s["t"], material=s["material"], k=s["k"],
-                                           seam=int(self.seam.value()))
+                if closed:
+                    part = LO.new_loft_between(pa, pb, t=s["t"], material=s["material"], k=s["k"],
+                                               seam=int(self.seam.value()))
+                else:
+                    part = LO.new_loft_open(pa, pb, t=s["t"], material=s["material"], k=s["k"])
                 LO.rulings(part)
             except ValueError as exc:
                 msg = (T("Both sections must be convex.") if "convex" in str(exc)

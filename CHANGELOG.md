@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8 — not released
+
+FR : Lissage tôle entre deux courbes OUVERTES sélectionnées (polyligne, arc, lignes) : chaque courbe est fermée par sa corde, la tôle est construite par plans d'appui puis les pas sur les cordes sont retirés (exact : une demi-trémie = la moitié de la trémie entière) ; sinon génératrices choisies pas à pas (tangentes coplanaires). Une courbe tracée à l'envers est retournée. Un contour fermé avec une courbe ouverte est refusé avec un message.
+
+EN: sheet loft between two OPEN curves selected (polyline, arc, lines): each curve is closed by its chord, the sheet is built with supporting planes and the steps along the chords are left out (exact: half a hopper = half the whole hopper); otherwise rulings are picked step by step (coplanar tangents). A curve drawn backwards is turned round. A closed outline with an open curve is refused with a message.
+
 ## 0.2.7 — not released
 
 FR : case « Un fichier DXF par pièce » (mémorisée) : avec plusieurs pièces sélectionnées, un DXF pour chacune dans le dossier choisi, au nom de la pièce (numéroté si le nom existe déjà).

@@ -100,3 +100,30 @@ def test_tilt_too_far_is_refused():
     p["tilt"] = [75, 0]
     with pytest.raises(ValueError):
         LO.rulings(p)
+
+
+def test_open_curves_half_square_to_round_is_exact():
+    arc = [(0.15 * math.cos(math.pi - k * math.pi / 12), 0.15 * math.sin(math.pi - k * math.pi / 12), 0.0)
+           for k in range(13)]
+    top = [(-0.45, 0, 0.4), (-0.45, 0.35, 0.4), (0.45, 0.35, 0.4), (0.45, 0, 0.4)]
+    p = LO.new_loft_open(arc, top)
+    rep = LO.report(p)
+    full = LO.new_loft({"shape": "circle", "dia": 0.3}, {"shape": "rect", "w": 0.9, "d": 0.7}, 0.4, segments=24)
+    assert rep["area"] == pytest.approx(LO.report(full)["area"] / 2, rel=1e-4)
+    assert rep["folds"] == 4 and rep["stretch"] < 1e-12
+    bad, vol = manifold_and_volume(*LO.solid(p))
+    assert bad == 0 and vol == pytest.approx(rep["area"] * p["t"], rel=0.02)
+    p["flat"] = True
+    bad, vol = manifold_and_volume(*LO.solid(p))
+    assert bad == 0 and vol == pytest.approx(rep["area"] * p["t"], rel=1e-9)
+
+
+def test_open_curves_drawn_backwards_and_offset():
+    U = [(0, 0.3, 0), (0, 0, 0), (0.4, 0, 0), (0.4, 0.3, 0)]
+    arc = [(0.2 + 0.12 * math.cos(math.pi + k * math.pi / 16), 0.45 + 0.12 * math.sin(math.pi + k * math.pi / 16), 0.35)
+           for k in range(17)][::-1]                       # drawn the other way round
+    p = LO.new_loft_open(U, arc)
+    A, B, seq, _f = LO.rulings(p)
+    assert seq[0] == (0, 0) and seq[-1] == (len(A) - 1, len(B) - 1)
+    assert np.linalg.norm(A[0] - B[0]) < np.linalg.norm(A[0] - B[-1])
+    assert manifold_and_volume(*LO.solid(p))[0] == 0

@@ -326,3 +326,26 @@ def test_one_dxf_per_part(win, tmp_path):
     for pth in paths:
         txt = open(pth, encoding="cp1252").read()
         assert txt.count("POLYLINE") == 1
+
+
+def test_loft_between_two_open_curves(win):
+    app, w = win
+    import math as _m
+    from PySide6.QtGui import QVector3D as V
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    m = vp.scene.mesh
+    U = [V(2.0, 0.3, 0.0), V(2.0, 0.0, 0.0), V(2.4, 0.0, 0.0), V(2.4, 0.3, 0.0)]
+    arc = [V(2.2 + 0.12 * _m.cos(_m.pi + k * _m.pi / 16), 0.45 + 0.12 * _m.sin(_m.pi + k * _m.pi / 16), 0.35)
+           for k in range(17)]
+    edges = [m.add_edge(U[i], U[i + 1]) for i in range(3)] + [m.add_edge(arc[i], arc[i + 1]) for i in range(16)]
+    vp.scene.selection.clear()
+    for e in edges:
+        vp.scene.selection.add(e)
+    n0 = len(m.edges)
+    g = panel.create_loft(); _pump(app, 0.2)
+    assert g is not None
+    part = ui.part_of(g)
+    assert part.get("open") and ui.LO.stretch(part) < 1e-9
+    assert len(m.edges) == n0 - 19                         # the two curves are used up
+    vp.history.undo(); _pump(app, 0.1)
+    assert len(m.edges) == n0
