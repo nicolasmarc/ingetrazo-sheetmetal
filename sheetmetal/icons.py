@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Nicolas Marc and IngeTrazo contributors.
+"""The tool icons, drawn in code (IngeTrazo has no icon registry and some builds lack QtSvg).
+
+Each icon is a few strokes on a 24 × 24 grid, written with a tiny subset of
+SVG path words (M L H V Q Z) plus ellipses and circles."""
+from __future__ import annotations
+
+ICONS = {
+    "plate": ["M3 13 L13 8.5 L21 11.5 L11 16 Z", "M3 13 V15 L11 18 V16 M11 18 L21 13.5 V11.5"],
+    "loft": ["E12 5.5 4.5 1.8", "M3 17 L12 21 L21 17 L12 13.5 Z", "M7.5 5.5 L3 17 M16.5 5.5 L21 17"],
+    "flange": ["M3 19 H13 Q17 19 17 15 V4", "M3 16 H12.5 Q14 16 14 14.5 V4"],
+    "unfold": ["M3 18 H8 Q10 18 10 16 V9", "M12 13 H16 M14.5 11.5 L16 13 L14.5 14.5", "M17 18 H22"],
+    "refold": ["M2 18 H7", "M9 13 H13 M11.5 11.5 L13 13 L11.5 14.5", "M15 18 H20 Q22 18 22 16 V9"],
+    "material": ["M4 8 L12 4 L20 8 L12 12 Z", "M4 12 L12 16 L20 12 M4 16 L12 20 L20 16"],
+    "stretch": ["M3 4 L21 4 L19 20 L5 20 Z", "M4 10 Q12 12 20 10 M4.6 15 Q12 17 19.4 15 M9 4 L9.5 20 M15 4 L14.5 20"],
+}
+
+
+def _tokens(d):
+    out = []
+    num = ""
+    for ch in d:
+        if ch.isalpha():
+            if num:
+                out.append(float(num)); num = ""
+            out.append(ch)
+        elif ch in " ,":
+            if num:
+                out.append(float(num)); num = ""
+        else:
+            num += ch
+    if num:
+        out.append(float(num))
+    return out
+
+
+def path_of(d):
+    """A QPainterPath from one icon stroke."""
+    from PySide6.QtGui import QPainterPath
+    p = QPainterPath()
+    tk = _tokens(d)
+    i = 0; x = y = 0.0
+    while i < len(tk):
+        c = tk[i]; i += 1
+        if c == "M":
+            x, y = tk[i], tk[i + 1]; i += 2; p.moveTo(x, y)
+        elif c == "L":
+            x, y = tk[i], tk[i + 1]; i += 2; p.lineTo(x, y)
+        elif c == "H":
+            x = tk[i]; i += 1; p.lineTo(x, y)
+        elif c == "V":
+            y = tk[i]; i += 1; p.lineTo(x, y)
+        elif c == "Q":
+            cx, cy, x, y = tk[i:i + 4]; i += 4; p.quadTo(cx, cy, x, y)
+        elif c == "Z":
+            p.closeSubpath()
+        elif c == "E":                                   # ellipse: cx cy rx ry
+            cx, cy, rx, ry = tk[i:i + 4]; i += 4
+            p.addEllipse(cx - rx, cy - ry, 2 * rx, 2 * ry)
+        else:
+            while i < len(tk) and not isinstance(tk[i], str):
+                i += 1
+    return p
+
+
+def icon(key, color="#2b3138", size=24):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size * 2 / 24.0, size * 2 / 24.0)
+    pen = QPen(QColor(color), 1.6)
+    pen.setCapStyle(Qt.RoundCap); pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen); p.setBrush(Qt.NoBrush)
+    for d in ICONS.get(key, []):
+        p.drawPath(path_of(d))
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)

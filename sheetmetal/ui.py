@@ -1,0 +1,1085 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Nicolas Marc and IngeTrazo contributors.
+"""The Sheet Metal panel and its direct-manipulation tool inside IngeTrazo.
+
+Gestures on a selected sheet part, the SubD way (drag a handle, type the value):
+
+* yellow arrow on a free edge, in the sheet's plane: pull or push the edge
+  (base plate: the edge moves; flange: its length changes);
+* blue arrows on a free edge, across the sheet: fold a new flange there
+  (90°, towards the side dragged), its length following the mouse;
+* orange arc on a bend: turn the flange about its bend line (the bend angle);
+* after a drag, type a number: the gesture is redone with exactly that value;
+* Delete over a bend's arc: take that flange (and what hangs on it) off.
+
+Every gesture is clamped to the sheet-metal rules (minimum flange, angle range);
+the handle turns orange and says why when a value is held back.
+"""
+from __future__ import annotations
+
+import copy
+import math
+
+import numpy as np
+
+from . import loft as LO
+from . import model as M
+from . import rules, valuetag
+from .icons import icon
+from .lang import T
+
+KEY = "sheetmetal"
+STEEL_COLOR = (0.70, 0.74, 0.78)
+
+
+# --------------------------------------------------------------------------- units
+def _units():
+    try:
+        from core import units
+        return units
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def doc_unit() -> str:
+    """The document's length unit for the spin boxes (inch forms → in)."""
+    u = _units()
+    try:
+        unit = u.model_unit()
+    except Exception:                                        # noqa: BLE001
+        return "mm"
+    if unit in ("ft-in", "in-frac", "ft-in-frac"):
+        return "in"
+    return unit if unit in ("m", "cm", "mm", "in", "ft") else "mm"
+
+
+def to_number(metres: float, unit: str) -> float:
+    u = _units()
+    try:
+        return float(u.length_number(float(metres), unit))
+    except Exception:                                        # noqa: BLE001
+        return float(metres) * 1000.0
+
+
+def from_number(number: float, unit: str) -> float:
+    u = _units()
+    try:
+        return float(u.metres_from_number(float(number), unit))
+    except Exception:                                        # noqa: BLE001
+        return float(number) / 1000.0
+
+
+def suffix(unit: str) -> str:
+    u = _units()
+    try:
+        s = u.length_suffix(unit)
+        return s if s.startswith(" ") else " " + s
+    except Exception:                                        # noqa: BLE001
+        return " mm"
+
+
+def fmt_len(metres: float) -> str:
+    return valuetag.format_length(metres)
+
+
+def fmt_fine(metres: float) -> str:
+    """A small length (thickness, radius) with enough decimals to read."""
+    u = _units()
+    try:
+        return u.fmt_len_fine(float(metres))
+    except Exception:                                        # noqa: BLE001
+        return f"{metres * 1000.0:.2f} mm"
+
+
+def fmt_area(m2: float) -> str:
+    u = _units()
+    try:
+        return u.fmt_area(m2)
+    except Exception:                                        # noqa: BLE001
+        return f"{m2:.4f} m²"
+
+
+# --------------------------------------------------------------------------- commands
+def _command_base():
+    from core.history import Command
+    return Command
+
+
+def mesh_of(verts, faces, crease_deg=30.0):
+    """An IngeTrazo mesh: edges between faces closer than ``crease_deg`` are soft (bends
+    shade round, the sheet's sharp edges stay drawn)."""
+    from core.history import mesh_from_arrays
+    m = mesh_from_arrays(np.asarray(verts, float), [list(f) for f in faces], smooth=False)
+    cos_lim = math.cos(math.radians(crease_deg))
+    for e in m.edges:
+        if len(e.faces) == 2:
+            try:
+                n0 = e.faces[0].normal(); n1 = e.faces[1].normal()
+                if (n0.x() * n1.x() + n0.y() * n1.y() + n0.z() * n1.z()) > cos_lim:
+                    e.soft = True
+            except Exception:                                # noqa: BLE001
+                pass
+    return m
+
+
+def solid_of(part):
+    if part.get("kind") == "loft":
+        return LO.solid(part)
+    return M.solid(part)
+
+
+def build_mesh(part):
+    V, F = solid_of(part)
+    return mesh_of(V, F)
+
+
+def part_of(group):
+    ext = getattr(group, "ext", None)
+    if isinstance(ext, dict) and isinstance(ext.get(KEY), dict):
+        return ext[KEY]
+    return None
+
+
+def make_edit_command(group, part):
+    """One undo step: the group gets ``part`` and the mesh rebuilt from it."""
+    Command = _command_base()
+
+    class SheetEdit(Command):
+        def __init__(self):
+            self.group = group
+            self.new_ext = dict(group.ext or {}); self.new_ext[KEY] = copy.deepcopy(part)
+            self.new_mesh = build_mesh(part)
+            self.old_ext = group.ext; self.old_mesh = group.mesh
+
+        def do(self, scene):
+            self.group.ext = self.new_ext; self.group.mesh = self.new_mesh
+            scene.version += 1
+
+        def undo(self, scene):
+            self.group.ext = self.old_ext; self.group.mesh = self.old_mesh
+            scene.version += 1
+
+    return SheetEdit()
+
+
+def new_group(part, name):
+    from core.group import Group
+    g = Group(mesh=build_mesh(part), name=name)
+    g.ext = {KEY: copy.deepcopy(part)}
+    g.material = {"color": STEEL_COLOR}
+    return g
+
+
+# --------------------------------------------------------------------------- tool
+class Tool:
+    """Handles drawn over a selected sheet part, and the drags on them."""
+
+    ARROW_PX = 46.0
+    PICK_PX = 9.0
+
+    def __init__(self, app, panel):
+        self.app = app
+        self.panel = panel
+        self.drag = None          # the gesture in progress
+        self.hover = None
+        self.last = None          # the last gesture, for typing its value
+        self.message = None       # why a value was held back
+        self._editor = None
+        self.enabled = True
+
+    # ---- the part under the tool
+    @property
+    def vp(self):
+        return self.app.viewport
+
+    def group(self):
+        try:
+            sel = list(self.vp.scene.selection)
+        except Exception:                                    # noqa: BLE001
+            return None
+        groups = [g for g in sel if part_of(g) is not None]
+        if len(groups) == 1 and len(sel) == 1:
+            return groups[0]
+        if self.drag is not None:
+            return self.drag["group"]
+        return None
+
+    @staticmethod
+    def world(group, p):
+        xf = getattr(group, "xform", None)
+        p = np.asarray(p, float)
+        if xf is None:
+            return p
+        from PySide6.QtGui import QVector3D
+        q = xf.map(QVector3D(*map(float, p)))
+        return np.array([q.x(), q.y(), q.z()])
+
+    @staticmethod
+    def world_dir(group, d):
+        xf = getattr(group, "xform", None)
+        d = np.asarray(d, float)
+        if xf is None:
+            return d
+        from PySide6.QtGui import QVector3D
+        q = xf.mapVector(QVector3D(*map(float, d)))
+        v = np.array([q.x(), q.y(), q.z()])
+        return v / max(np.linalg.norm(v), 1e-18)
+
+    def px(self, pts):
+        pts = np.atleast_2d(np.asarray(pts, float))
+        x, y, front = self.app.world_to_pixels(pts)
+        return np.c_[x, y], np.asarray(front, bool)
+
+    def world_per_px(self, p):
+        """Metres per pixel at the point ``p`` (for handles of a steady screen size)."""
+        o = np.asarray(p, float)
+        a, _f = self.px([o])
+        try:
+            r = self.app.pixel_to_ray(float(a[0, 0]) + 50.0, float(a[0, 1]))
+            r0 = self.app.pixel_to_ray(float(a[0, 0]), float(a[0, 1]))
+        except Exception:                                    # noqa: BLE001
+            r = r0 = None
+        if not r or not r0:
+            return 0.001
+        o0, d0 = np.asarray(r0[0]), np.asarray(r0[1])
+        o1, d1 = np.asarray(r[0]), np.asarray(r[1])
+        dist = np.dot(o - o0, d0)
+        q0 = o0 + d0 * dist; q1 = o1 + d1 * (np.dot(o - o1, d1))
+        return max(float(np.linalg.norm(q1 - q0)) / 50.0, 1e-6)
+
+    # ---- handles
+    def handles(self, group=None):
+        g = group or self.group()
+        if g is None or not self.enabled:
+            return []
+        part = part_of(g)
+        if part is None or part.get("flat") or part.get("kind") != "folded":
+            return []
+        out = []
+        pans, bends = M.panels(part)
+        for pid, pan in pans.items():
+            free = M.free_edges(part, pid)
+            for i in free:
+                if pid != 0 and i != 2:
+                    continue                                 # flange sides: later
+                a, b = pan.edge(i)
+                mid = pan.world((a + b) / 2)
+                e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
+                d = o2[0] * pan.X + o2[1] * pan.Y
+                M0 = self.world(g, mid); D = self.world_dir(g, d); Nn = self.world_dir(g, pan.N)
+                out.append({"kind": "pull", "pid": pid, "edge": i, "o": M0, "dir": D, "color": "#e0b000"})
+                out.append({"kind": "fold", "pid": pid, "edge": i, "o": M0, "dir": Nn, "sign": 1.0,
+                            "color": "#2f7de1"})
+                out.append({"kind": "fold", "pid": pid, "edge": i, "o": M0, "dir": -Nn, "sign": -1.0,
+                            "color": "#2f7de1"})
+        for fid, bd in bends.items():
+            par = pans[bd["parent"]]
+            midE = par.world((bd["a1"] + bd["b1"]) / 2)
+            ph = bd["phi"] / 2
+            arc_mid = midE + bd["d3"] * bd["Rm"] * math.sin(ph) + bd["s"] * bd["n3"] * bd["Rm"] * (1 - math.cos(ph))
+            centre = midE + bd["s"] * bd["n3"] * bd["Rm"]
+            out.append({"kind": "angle", "fid": fid, "o": self.world(g, arc_mid),
+                        "centre": self.world(g, centre), "axis": self.world_dir(g, bd["e3"]),
+                        "d": self.world_dir(g, bd["d3"]), "n": self.world_dir(g, bd["n3"]),
+                        "s": bd["s"], "color": "#e88c14"})
+        return out
+
+    def _screen(self, h):
+        """Screen geometry of a handle: ``(base, tip)`` pixels (arrows) or ``centre`` (arcs)."""
+        if h["kind"] == "angle":
+            p, f = self.px([h["o"]])
+            return p[0], None, bool(f[0])
+        L = self.ARROW_PX * self.world_per_px(h["o"])
+        base = h["o"] + h["dir"] * L * 0.15
+        tip = h["o"] + h["dir"] * L
+        p, f = self.px([base, tip])
+        return p[0], p[1], bool(f[0] and f[1])
+
+    def handle_at(self, pos):
+        x, y = float(pos.x()), float(pos.y())
+        best, bd = None, self.PICK_PX
+        for h in self.handles():
+            a, b, front = self._screen(h)
+            if not front:
+                continue
+            if b is None:
+                dist = math.hypot(x - a[0], y - a[1]) - 4
+            else:
+                ab = b - a; t = np.clip(np.dot([x - a[0], y - a[1]], ab) / max(np.dot(ab, ab), 1e-9), 0, 1)
+                q = a + ab * t
+                dist = math.hypot(x - q[0], y - q[1])
+            if dist < bd:
+                best, bd = h, dist
+        return best
+
+    # ---- drag maths
+    def _ray(self, pos):
+        r = self.app.pixel_to_ray(float(pos.x()), float(pos.y()))
+        if not r:
+            return None, None
+        return np.asarray(r[0], float), np.asarray(r[1], float)
+
+    @staticmethod
+    def _line_param(o, u, P, D):
+        """Parameter along the line P + s·D closest to the ray o + λu."""
+        w = o - P
+        b = float(np.dot(u, D))
+        den = 1.0 - b * b
+        if den < 1e-9:
+            return None
+        return (float(np.dot(w, D)) - b * float(np.dot(w, u))) / den
+
+    def _angle_at(self, h, pos):
+        o, u = self._ray(pos)
+        if o is None:
+            return None
+        ax = h["axis"]; c = h["centre"]
+        den = float(np.dot(u, ax))
+        if abs(den) < 1e-6:
+            return None
+        lam = float(np.dot(c - o, ax)) / den
+        q = o + u * lam - c
+        # angle measured in the plane (d, s·n) from the radius pointing back at the edge
+        x = float(np.dot(q, -h["s"] * h["n"]))
+        y = float(np.dot(q, h["d"]))
+        return math.atan2(y, x)
+
+    def _value(self, pos):
+        dr = self.drag; h = dr["h"]
+        if h["kind"] == "angle":
+            a = self._angle_at(h, pos)
+            if a is None:
+                return None
+            return dr["start_value"] + (a - dr["start_angle"]) * h["s"]
+        o, u = self._ray(pos)
+        if o is None:
+            return None
+        s = self._line_param(o, u, h["o"], h["dir"])
+        if s is None:
+            return None
+        part = dr["part"]
+        if h["kind"] == "fold":
+            return s - (float(part["r"]) + float(part["t"]) / 2.0)
+        if h["pid"] != 0:
+            return float(M.flange_by_id(part, h["pid"])["length"]) + s - dr["grab"]
+        return s - dr["grab"]
+
+    def apply(self, part, h, value):
+        """The part after the gesture ``h`` with ``value``, the value kept and why it was held.
+
+        ``value``: the base edge's move (pull on the base), the flange's straight
+        length (pull on a flange, or a new fold), the bend angle (arc)."""
+        why = None
+        if h["kind"] == "pull":
+            if h["pid"] == 0:
+                p = M.move_base_edge(part, h["edge"], value)
+                lens = [M.edge_length(p, 0, i) for i in range(len(p["base"]["poly"]))]
+                if min(lens) < rules.min_flange(part) or M._signed_area(p["base"]["poly"]) <= 0:
+                    return None, value, ("edge_min", rules.min_flange(part))
+                return p, value, None
+            L, why = rules.clamp_length(part, value)
+            return M.set_flange(part, h["pid"], length=L), L, why
+        if h["kind"] == "fold":
+            L, why = rules.clamp_length(part, value)
+            p, _fid = M.add_flange(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L)
+            return p, L, why
+        if h["kind"] == "angle":
+            f = M.flange_by_id(part, h["fid"])
+            sgn = 1.0 if float(f["angle"]) >= 0 else -1.0
+            a = abs(value)
+            deg = math.degrees(a)
+            snap = round(deg / 15.0) * 15.0
+            deg = snap if abs(deg - snap) < 2.0 else round(deg)
+            ang, why = rules.clamp_angle(sgn * math.radians(deg))
+            return M.set_flange(part, h["fid"], angle=ang), abs(ang), why
+        return None, value, None
+
+    def value_kind(self, h):
+        return "angle" if h["kind"] == "angle" else "length"
+
+    # ---- events
+    def press(self, ev):
+        from PySide6.QtCore import Qt
+        if ev.button() != Qt.LeftButton:
+            return False
+        h = self.handle_at(ev.position())
+        if h is None:
+            return False
+        g = self.group()
+        part = copy.deepcopy(part_of(g))
+        self.close_editor()
+        dr = {"h": h, "group": g, "part": part, "old_mesh": g.mesh, "value": 0.0, "new": None}
+        self.drag = dr
+        if h["kind"] == "angle":
+            f = M.flange_by_id(part, h["fid"])
+            dr["start_value"] = abs(float(f["angle"]))
+            dr["start_angle"] = self._angle_at(h, ev.position()) or 0.0
+            dr["value"] = dr["start_value"]
+        else:
+            o, u = self._ray(ev.position())
+            s = self._line_param(o, u, h["o"], h["dir"]) if o is not None else None
+            dr["grab"] = s if s is not None else 0.0
+            if h["kind"] == "fold":
+                dr["grab"] = 0.0                              # the length is measured from the edge
+        self.message = None
+        return True
+
+    def move(self, ev):
+        if self.drag is None:
+            h = self.handle_at(ev.position())
+            if (h is None) != (self.hover is None) or (h and self.hover and h["kind"] != self.hover["kind"]):
+                self.hover = h
+                self.vp.update()
+            else:
+                self.hover = h
+            return False
+        v = self._value(ev.position())
+        if v is None:
+            return True
+        self.preview(v)
+        return True
+
+    def preview(self, v):
+        dr = self.drag
+        p, shown, why = self.apply(dr["part"], dr["h"], v)
+        if p is None:
+            self.message = why
+            self.vp.update()
+            return
+        dr["new"] = p; dr["value"] = shown
+        self.message = why
+        try:
+            dr["group"].mesh = build_mesh(p)
+            self.vp.scene.version += 1
+        except Exception:                                    # noqa: BLE001
+            pass
+        self.vp.update()
+
+    def release(self, ev):
+        if self.drag is None:
+            return False
+        dr = self.drag; self.drag = None
+        g = dr["group"]; g.mesh = dr["old_mesh"]
+        self.vp.scene.version += 1
+        if dr["new"] is None:
+            self.vp.update()
+            return True
+        cmd = self.commit(g, dr["new"])
+        self.last = {"h": dr["h"], "part": dr["part"], "group": g, "cmd": cmd,
+                     "value": dr["value"], "kind": self.value_kind(dr["h"])}
+        self.panel.refresh()
+        return True
+
+    def cancel(self):
+        if self.drag is None:
+            return False
+        dr = self.drag; self.drag = None
+        dr["group"].mesh = dr["old_mesh"]; self.vp.scene.version += 1
+        self.message = None
+        self.vp.update()
+        return True
+
+    def commit(self, group, part):
+        cmd = make_edit_command(group, part)
+        hist = self.vp.history
+        if not hist.execute(cmd):
+            return None
+        try:
+            self.vp.notify_scene_changed()
+        except Exception:                                    # noqa: BLE001
+            pass
+        self.vp.update()
+        return cmd
+
+    # ---- typing the value
+    def tag_wants_key(self, ev):
+        if self.last is None or self.drag is not None:
+            return False
+        txt = ev.text() or ""
+        return len(txt) == 1 and txt in valuetag.START_CHARS and self.group() is self.last["group"]
+
+    def open_editor(self, first=None):
+        last = self.last
+        if last is None:
+            return
+        a, b, _f = self._screen(last["h"])
+        pos = b if b is not None else a
+        kind = last["kind"]
+
+        def done(val):
+            self._editor = None
+            if val is None:
+                return
+            self.retype(val)
+
+        ed = valuetag.make_editor(self.vp, kind, last["value"], first, done)
+        ed.move(int(pos[0]) + 14, int(pos[1]) - 12)
+        ed.show(); ed.setFocus()
+        self._editor = ed
+
+    def close_editor(self):
+        if self._editor is not None:
+            try:
+                self._editor.hide()
+            except Exception:                                # noqa: BLE001
+                pass
+            self._editor = None
+
+    def retype(self, val):
+        last = self.last
+        hist = self.vp.history
+        if last["cmd"] is not None and hist.undo_stack and hist.undo_stack[-1] is last["cmd"]:
+            hist.undo()
+        h = last["h"]
+        if h["kind"] == "angle":
+            val = abs(val)
+        p, shown, why = self.apply(last["part"], h, val)
+        self.message = why
+        if p is None:
+            self.vp.update()
+            return
+        last["cmd"] = self.commit(last["group"], p)
+        last["value"] = shown
+        self.panel.refresh()
+
+    def delete_hovered(self):
+        h = self.hover
+        g = self.group()
+        if h is None or h["kind"] != "angle" or g is None:
+            return False
+        self.commit(g, M.remove_flange(part_of(g), h["fid"]))
+        self.hover = None; self.last = None
+        self.panel.refresh()
+        return True
+
+    # ---- drawing
+    def paint(self, vp, p):
+        from PySide6.QtCore import QPointF, QRectF, Qt
+        from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
+        g = self.group()
+        if g is None:
+            return
+        part = part_of(g)
+        p.setRenderHint(p.RenderHint.Antialiasing)
+        if part.get("flat"):
+            self._paint_flat_lines(g, part, p)
+        for h in self.handles(g):
+            a, b, front = self._screen(h)
+            if not front:
+                continue
+            hot = self.hover is not None and self._same(h, self.hover)
+            active = self.drag is not None and self._same(h, self.drag["h"])
+            col = QColor("#e8590c") if (active and self.message) else QColor(h["color"])
+            w = 3.2 if (hot or active) else 2.2
+            if b is None:
+                pen = QPen(col, w); p.setPen(pen); p.setBrush(Qt.NoBrush)
+                r = 9 if (hot or active) else 7
+                p.drawArc(QRectF(a[0] - r, a[1] - r, 2 * r, 2 * r), 30 * 16, 120 * 16)
+                p.drawArc(QRectF(a[0] - r, a[1] - r, 2 * r, 2 * r), 210 * 16, 120 * 16)
+                p.setBrush(col); p.drawEllipse(QPointF(a[0], a[1]), 2.6, 2.6)
+                continue
+            p.setPen(QPen(col, w)); p.drawLine(QPointF(*a), QPointF(*b))
+            d = b - a; ln = max(np.linalg.norm(d), 1e-6); d = d / ln; n = np.array([-d[1], d[0]])
+            s = 9 if (hot or active) else 7
+            tri = [b + d * 3, b - d * s + n * s * 0.55, b - d * s - n * s * 0.55]
+            p.setBrush(col); p.setPen(Qt.NoPen)
+            p.drawPolygon(QPolygonF([QPointF(*q) for q in tri]))
+        # value tag
+        tag = None
+        if self.drag is not None and self.drag["new"] is not None:
+            tag = (self.drag["h"], self.drag["value"])
+        elif self.last is not None and self.last["group"] is g and self._editor is None:
+            tag = (self.last["h"], self.last["value"])
+        if tag is not None:
+            h, val = tag
+            a, b, _f = self._screen(h)
+            pos = b if b is not None else a
+            kind = self.value_kind(h)
+            text = valuetag.text_of(kind, val)
+            f = QFont(); f.setPointSize(10); f.setBold(True); p.setFont(f)
+            fm = p.fontMetrics(); w = fm.horizontalAdvance(text) + 14
+            r = QRectF(pos[0] + 14, pos[1] - 12, w, 22)
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#1f6fd1")); p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor("white")); p.drawText(r, Qt.AlignCenter, text)
+            if self.message:
+                msg = self.reason_text(self.message)
+                f.setBold(False); p.setFont(f); fm = p.fontMetrics()
+                r2 = QRectF(pos[0] + 14, pos[1] + 14, fm.horizontalAdvance(msg) + 14, 22)
+                p.setBrush(QColor("#e8590c")); p.setPen(Qt.NoPen); p.drawRoundedRect(r2, 4, 4)
+                p.setPen(QColor("white")); p.drawText(r2, Qt.AlignCenter, msg)
+
+    @staticmethod
+    def _same(h1, h2):
+        keys = ("kind", "pid", "edge", "fid", "sign")
+        return all(h1.get(k) == h2.get(k) for k in keys)
+
+    def _paint_flat_lines(self, g, part, p):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QColor, QPen
+        segs = []
+        t = float(part["t"])
+        if part.get("kind") == "loft":
+            A, B, seq, folds = LO.rulings(part)
+            _P, _tr, fa3, fb3 = LO.flat_placed(part)
+            for s in folds:
+                segs.append((fa3[s], fb3[s], "fold"))
+        else:
+            _pts, _loops, lines = M.flat_pieces(part)
+            for _fid, a, b, kind in lines:
+                if kind == "centre":
+                    A3, B3 = M.flat_to_world(part, [a, b])
+                    segs.append((A3, B3, "centre"))
+        if not segs:
+            return
+        N = np.array([0.0, 0.0, 1.0])
+        if part.get("kind") != "loft":
+            N = np.cross(np.asarray(part["base"]["u"]), np.asarray(part["base"]["v"]))
+        for a3, b3, kind in segs:
+            a3 = self.world(g, np.asarray(a3) + N * t / 2 * 1.02)
+            b3 = self.world(g, np.asarray(b3) + N * t / 2 * 1.02)
+            q, f = self.px([a3, b3])
+            if not (f[0] and f[1]):
+                continue
+            pen = QPen(QColor("#e88c14"), 2.0)
+            if kind == "centre":
+                pen.setStyle(Qt.DashLine)
+            p.setPen(pen)
+            p.drawLine(QPointF(*q[0]), QPointF(*q[1]))
+
+    @staticmethod
+    def reason_text(why):
+        code, val = why
+        if code == "flange_min":
+            return T("Shortest flange: {v}", v=fmt_len(val))
+        if code == "edge_min":
+            return T("Edge too short: at least {v}", v=fmt_len(val))
+        if code == "angle_min":
+            return T("Smallest bend: {v}", v=valuetag.format_angle(val))
+        if code == "angle_max":
+            return T("Largest bend: {v} (beyond: hem)", v=valuetag.format_angle(val))
+        if code == "radius_min":
+            return T("Smallest inner radius: {v}", v=fmt_fine(val))
+        return code
+
+
+class DragFilter:
+    """Event filter on the viewport: handles win over the host's own tools."""
+
+    def __init__(self, tool):
+        from PySide6.QtCore import QObject
+
+        outer = self
+
+        class _F(QObject):
+            def eventFilter(self, obj, ev):                   # noqa: N802
+                try:
+                    return outer.filter(ev)
+                except Exception:                            # noqa: BLE001
+                    import traceback
+                    traceback.print_exc()
+                    return False
+
+        self.tool = tool
+        self.obj = _F()
+
+    def filter(self, ev):
+        from PySide6.QtCore import QEvent, Qt
+        tl = self.tool
+        t = ev.type()
+        if t == QEvent.MouseButtonPress:
+            return tl.press(ev)
+        if t == QEvent.MouseMove:
+            return tl.move(ev)
+        if t == QEvent.MouseButtonRelease:
+            return tl.release(ev)
+        if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            k = ev.key()
+            if k == Qt.Key_Escape and tl.drag is not None:
+                if t == QEvent.KeyPress:
+                    tl.cancel()
+                ev.accept(); return True
+            if k in (Qt.Key_Delete, Qt.Key_Backspace) and tl.hover is not None \
+                    and tl.hover["kind"] == "angle" and tl.drag is None:
+                if t == QEvent.KeyPress:
+                    tl.delete_hovered()
+                ev.accept(); return True
+            if tl.tag_wants_key(ev):
+                if t == QEvent.KeyPress:
+                    tl.open_editor(ev.text())
+                ev.accept(); return True
+        return False
+
+
+# --------------------------------------------------------------------------- panel
+MATERIAL_KEYS = ("steel", "stainless", "aluminium", "galvanised", "copper")
+MATERIAL_NAMES = {"steel": "Steel", "stainless": "Stainless steel", "aluminium": "Aluminium",
+                  "galvanised": "Galvanised steel", "copper": "Copper"}
+SHAPES = ("rect", "circle", "ellipse", "polygon")
+SHAPE_NAMES = {"rect": "Rectangle", "circle": "Circle", "ellipse": "Ellipse", "polygon": "Polygon"}
+
+
+def make_panel(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+                                   QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout,
+                                   QWidget, QScrollArea, QToolButton)
+
+    class LenBox(QDoubleSpinBox):
+        """A length in metres, shown and typed in the document's unit."""
+
+        def __init__(self, metres, lo=0.0, hi=100.0):
+            super().__init__()
+            self._m = float(metres); self._lo = lo; self._hi = hi; self._unit = None
+            self.setMinimumWidth(60)
+            self.setKeyboardTracking(False)
+            self.valueChanged.connect(self._typed)
+            self.refresh()
+
+        def _typed(self, v):
+            if self._unit:
+                self._m = from_number(v, self._unit)
+
+        def refresh(self):
+            unit = doc_unit()
+            self._unit = unit
+            dec = {"m": 4, "cm": 2, "mm": 1, "in": 3, "ft": 4}.get(unit, 2)
+            self.blockSignals(True)
+            self.setDecimals(dec)
+            self.setRange(to_number(self._lo, unit), to_number(self._hi, unit))
+            self.setSuffix(suffix(unit))
+            self.setValue(to_number(self._m, unit))
+            self.blockSignals(False)
+
+        def metres(self):
+            return self._m
+
+        def set_metres(self, m):
+            self._m = float(m); self.refresh()
+
+    class Panel(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.app = app
+            self.tool = Tool(app, self)
+            self.boxes = []
+            outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0)
+            sc = QScrollArea(); sc.setWidgetResizable(True); outer.addWidget(sc)
+            sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            body = QWidget(); sc.setWidget(body)
+            lay = QVBoxLayout(body)
+
+            def L(m, lo=0.0, hi=100.0):
+                b = LenBox(m, lo, hi); self.boxes.append(b); return b
+
+            # new sheet
+            g = QGroupBox(T("New sheet")); gl = QVBoxLayout(g); lay.addWidget(g)
+            row = QHBoxLayout(); gl.addLayout(row)
+            self.btn_plate = QPushButton(icon("plate"), T("Base plate"))
+            self.btn_loft = QPushButton(icon("loft"), T("Sheet loft"))
+            row.addWidget(self.btn_plate); row.addWidget(self.btn_loft)
+            f = QFormLayout(); gl.addLayout(f)
+            self.w = L(0.3, 0.001); self.d = L(0.2, 0.001)
+            f.addRow(T("Width"), self.w); f.addRow(T("Depth"), self.d)
+            hint = QLabel(T("A flat face selected in the model is used as the plate's outline."))
+            hint.setWordWrap(True); hint.setStyleSheet("color:#666"); gl.addWidget(hint)
+
+            # material
+            g = QGroupBox(T("Material")); f = QFormLayout(g); lay.addWidget(g)
+            self.mat = QComboBox()
+            for k in MATERIAL_KEYS:
+                self.mat.addItem(T(MATERIAL_NAMES[k]), k)
+            self.t = L(0.002, 0.0001, 0.1)
+            self.r = L(0.002, 0.0, 1.0)
+            self.k = QDoubleSpinBox(); self.k.setDecimals(3); self.k.setRange(0.0, 1.0); self.k.setSingleStep(0.01)
+            self.k.setValue(0.44)
+            f.addRow(T("Material"), self.mat); f.addRow(T("Thickness"), self.t)
+            f.addRow(T("Inner radius"), self.r); f.addRow(T("K-factor"), self.k)
+            self.btn_apply = QPushButton(icon("material"), T("Apply to the selected part"))
+            f.addRow(self.btn_apply)
+            self.mat.currentIndexChanged.connect(self._material_defaults)
+            self.t.valueChanged.connect(lambda _v: self._material_defaults())
+
+            # loft
+            g = QGroupBox(T("Sheet loft")); f = QFormLayout(g); lay.addWidget(g)
+            self.bshape = QComboBox(); self.tshape = QComboBox()
+            for k in SHAPES:
+                self.bshape.addItem(T(SHAPE_NAMES[k]), k); self.tshape.addItem(T(SHAPE_NAMES[k]), k)
+            self.tshape.setCurrentIndex(1)
+            self.b1 = L(0.4, 0.001); self.b2 = L(0.4, 0.001); self.bn = QSpinBox(); self.bn.setRange(3, 24); self.bn.setValue(6)
+            self.t1 = L(0.26, 0.001); self.t2 = L(0.26, 0.001); self.tn = QSpinBox(); self.tn.setRange(3, 24); self.tn.setValue(6)
+            self.ox = L(0.0, -10, 10); self.oy = L(0.0, -10, 10); self.hh = L(0.32, 0.001)
+            self.seg = QSpinBox(); self.seg.setRange(8, 256); self.seg.setValue(48)
+            self.seam = QSpinBox(); self.seam.setRange(0, 23)
+            f.addRow(T("Bottom"), self.bshape)
+            f.addRow(T("Size"), self._pair(self.b1, self.b2))
+            f.addRow(T("Sides"), self.bn)
+            f.addRow(T("Top"), self.tshape)
+            f.addRow(T("Size") + " ", self._pair(self.t1, self.t2))
+            f.addRow(T("Sides") + " ", self.tn)
+            f.addRow(T("Offset X / Y"), self._pair(self.ox, self.oy))
+            f.addRow(T("Height"), self.hh)
+            f.addRow(T("Segments of a curve"), self.seg)
+            f.addRow(T("Seam (bottom edge)"), self.seam)
+            for b_ in (self.b1, self.b2, self.t1, self.t2):
+                b_.setToolTip(T("Rectangle and ellipse: width / depth. Circle and polygon: Ø (first box)."))
+            self.btn_loft_upd = QPushButton(T("Update the selected loft"))
+            f.addRow(self.btn_loft_upd)
+
+            # selected part
+            g = QGroupBox(T("Selected part")); gl = QVBoxLayout(g); lay.insertWidget(0, g)
+            self.info = QLabel(T("Select a sheet part to see its flat pattern and handles."))
+            self.info.setWordWrap(True); self.info.setTextFormat(Qt.RichText); gl.addWidget(self.info)
+            row = QHBoxLayout(); gl.addLayout(row)
+            self.btn_flat = QPushButton(icon("unfold"), T("Unfold"))
+            self.btn_fold = QPushButton(icon("refold"), T("Refold"))
+            row.addWidget(self.btn_flat); row.addWidget(self.btn_fold)
+            self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
+            gl.addWidget(self.handles_on)
+            self.handles_on.toggled.connect(self._toggle_handles)
+
+            # rules
+            g = QGroupBox(T("Rules")); f = QFormLayout(g); lay.addWidget(g)
+            self.fmin = QDoubleSpinBox(); self.fmin.setRange(0.5, 50); self.fmin.setDecimals(1)
+            self.fmin.setValue(rules.FLANGE_MIN_FACTOR); self.fmin.setSuffix(" × t")
+            f.addRow(T("Shortest flange"), self.fmin)
+            note = QLabel(T("Starting values: set them to your press brake and tools."))
+            note.setWordWrap(True); note.setStyleSheet("color:#666"); f.addRow(note)
+
+            help_ = QLabel(T("Yellow arrow: pull or push an edge. Blue arrows: fold a flange. "
+                             "Orange arc: bend angle. After a drag, type a value. "
+                             "Delete over an arc: remove that flange."))
+            help_.setWordWrap(True); help_.setStyleSheet("color:#555"); lay.addWidget(help_)
+            lay.addStretch(1)
+
+            self.btn_plate.clicked.connect(self.create_plate)
+            self.btn_loft.clicked.connect(self.create_loft)
+            self.btn_loft_upd.clicked.connect(self.update_loft)
+            self.btn_apply.clicked.connect(self.apply_material)
+            self.btn_flat.clicked.connect(lambda: self.set_flat(True))
+            self.btn_fold.clicked.connect(lambda: self.set_flat(False))
+            self._material_defaults()
+            self.refresh()
+
+        def _pair(self, a, b):
+            w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(a); h.addWidget(b); return w
+
+        def _toggle_handles(self, on):
+            self.tool.enabled = bool(on); self.app.viewport.update()
+
+        def _material_defaults(self, *_a):
+            key = self.mat.currentData() or "steel"
+            m = rules.material(key)
+            self.r.set_metres(m["rmin"] * self.t.metres())
+            self.k.setValue(m["k"])
+
+        def showEvent(self, ev):                             # noqa: N802
+            self.refresh_units()
+            super().showEvent(ev)
+
+        def refresh_units(self):
+            for b in self.boxes:
+                b.refresh()
+
+        def settings(self):
+            self.refresh_units()
+            return {"t": self.t.metres(), "material": self.mat.currentData() or "steel",
+                    "r": self.r.metres(), "k": float(self.k.value()),
+                    "flange_min": float(self.fmin.value())}
+
+        # ---- actions
+        def _add_group(self, part, name):
+            from core.history import SnapshotImport
+            vp = self.app.viewport
+            g = new_group(part, name)
+
+            def mutate(scene):
+                scene.groups.append(g)
+
+            vp.history.execute(SnapshotImport(mutate))
+            try:
+                vp.scene.selection.clear(); vp.scene.selection.add(g)
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.notify_scene_changed(); vp.update()
+            self.refresh()
+            return g
+
+        def _selected_face(self):
+            """A flat face selected in the model: ``(origin, u, v, poly 2D)`` or None."""
+            try:
+                sel = list(self.app.viewport.scene.selection)
+            except Exception:                                # noqa: BLE001
+                return None
+            for it in sel:
+                if hasattr(it, "vertices") and not hasattr(it, "mesh"):
+                    try:
+                        P = np.array([[v.x(), v.y(), v.z()] for v in it.vertices], float)
+                    except Exception:                        # noqa: BLE001
+                        try:
+                            P = np.array([[v.pos.x(), v.pos.y(), v.pos.z()] for v in it.vertices], float)
+                        except Exception:                    # noqa: BLE001
+                            continue
+                    if len(P) < 3:
+                        continue
+                    n = np.zeros(3)
+                    for i in range(len(P)):
+                        n += np.cross(P[i], P[(i + 1) % len(P)])
+                    if np.linalg.norm(n) < 1e-12:
+                        continue
+                    n /= np.linalg.norm(n)
+                    u = P[1] - P[0]; u /= np.linalg.norm(u); v = np.cross(n, u)
+                    poly = [[float(np.dot(q - P[0], u)), float(np.dot(q - P[0], v))] for q in P]
+                    return P[0], u, v, poly
+            return None
+
+        def create_plate(self):
+            s = self.settings()
+            face = self._selected_face()
+            if face is not None:
+                o, u, v, poly = face
+                part = M.new_plate(o, u, v, poly, t=s["t"], material=s["material"], r=s["r"], k=s["k"])
+                # the plate sits on the face: its mid-surface half a thickness above
+                n = np.cross(u, v)
+                part["base"]["origin"] = (np.asarray(o) + n * s["t"] / 2).tolist()
+            else:
+                part = M.rectangle(self.w.metres(), self.d.metres(), origin=(0, 0, s["t"] / 2),
+                                   t=s["t"], material=s["material"], r=s["r"], k=s["k"])
+            part["flange_min"] = s["flange_min"]
+            self._add_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
+
+        def _loft_part(self):
+            s = self.settings()
+
+            def sec(shape, a, b, n):
+                if shape == "rect":
+                    return {"shape": "rect", "w": a.metres(), "d": b.metres()}
+                if shape == "ellipse":
+                    return {"shape": "ellipse", "w": a.metres(), "d": b.metres()}
+                if shape == "polygon":
+                    return {"shape": "polygon", "n": int(n.value()), "dia": a.metres()}
+                return {"shape": "circle", "dia": a.metres()}
+
+            part = LO.new_loft(sec(self.bshape.currentData(), self.b1, self.b2, self.bn),
+                               sec(self.tshape.currentData(), self.t1, self.t2, self.tn),
+                               self.hh.metres(), offset=(self.ox.metres(), self.oy.metres()),
+                               t=s["t"], material=s["material"], k=s["k"],
+                               segments=int(self.seg.value()), seam=int(self.seam.value()))
+            part["flange_min"] = s["flange_min"]
+            return part
+
+        def create_loft(self):
+            try:
+                part = self._loft_part()
+                LO.rulings(part)
+            except ValueError:
+                self.info.setText("<span style='color:#c0392b'>" + T("Both sections must be convex.") + "</span>")
+                return
+            self._add_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
+
+        def update_loft(self):
+            g = self.tool.group()
+            part = part_of(g) if g is not None else None
+            if part is None or part.get("kind") != "loft":
+                return
+            new = self._loft_part()
+            new["origin"] = part["origin"]; new["flat"] = part.get("flat", False)
+            self.tool.commit(g, new)
+            self.refresh()
+
+        def apply_material(self):
+            g = self.tool.group()
+            part = part_of(g) if g is not None else None
+            if part is None:
+                return
+            s = self.settings()
+            p = copy.deepcopy(part)
+            p.update({"t": s["t"], "material": s["material"], "k": s["k"], "flange_min": s["flange_min"]})
+            if p.get("kind") == "folded":
+                p["r"] = s["r"]
+            self.tool.commit(g, p)
+            self.refresh()
+
+        def set_flat(self, flat):
+            g = self.tool.group()
+            part = part_of(g) if g is not None else None
+            if part is None or bool(part.get("flat")) == flat:
+                return
+            p = copy.deepcopy(part); p["flat"] = flat
+            self.tool.last = None
+            self.tool.commit(g, p)
+            self.refresh()
+
+        def refresh(self, *_a):
+            g = self.tool.group()
+            part = part_of(g) if g is not None else None
+            if part is None:
+                self.info.setText(T("Select a sheet part to see its flat pattern and handles."))
+                return
+            try:
+                if part.get("kind") == "loft":
+                    rp = LO.report(part)
+                    lines = [T("Sheet loft"),
+                             T("Flat pattern {a} × {b}", a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])),
+                             T("Area {a} · mass {m} kg", a=fmt_area(rp["area"]), m=f"{rp['mass']:.2f}"),
+                             T("Largest stretch {s} %", s=f"{rp['stretch'] * 100:.2f}"),
+                             T("Seam length {l}", l=fmt_len(rp["seam"]))]
+                    probs = []
+                else:
+                    rp = M.flat_report(part)
+                    lines = [T("Folded sheet · {n} bends", n=rp["bends"]),
+                             T("Flat pattern {a} × {b}", a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])),
+                             T("Area {a} · mass {m} kg", a=fmt_area(rp["area"]), m=f"{rp['mass']:.2f}"),
+                             T("Thickness {t} · inner radius {r} · K {k}", t=fmt_fine(part["t"]),
+                               r=fmt_fine(part["r"]), k=f"{part['k']:.2f}")]
+                    probs = M.checks(part)
+                html = "<br>".join(lines)
+                if probs:
+                    html += "<br><span style='color:#e8590c'>" + "<br>".join(
+                        Tool.reason_text((c, v)) for c, _f, v in probs) + "</span>"
+                else:
+                    html += "<br><span style='color:#1a7f4b'>" + T("Within the sheet-metal rules") + "</span>"
+                if part.get("flat"):
+                    html += "<br><i>" + T("Shown flat") + "</i>"
+                self.info.setText(html)
+            except Exception as exc:                         # noqa: BLE001
+                self.info.setText(str(exc))
+
+    return Panel()
+
+
+def setup_ui(app):
+    from PySide6.QtCore import QTimer
+    panel = make_panel(app)
+    dock = app.add_panel(T("Sheet Metal"), panel, icon=icon("flange"))
+    tool = panel.tool
+    app.add_overlay(tool.paint)
+    flt = DragFilter(tool)
+    app.viewport.installEventFilter(flt.obj)
+    panel._filter = flt
+    try:
+        app.on_document_changed(lambda *a: (panel.refresh_units(), panel.refresh()))
+    except Exception:                                        # noqa: BLE001
+        pass
+    # follow the selection (the host has no selection signal: a light timer)
+    state = {"sel": None}
+
+    def tick():
+        try:
+            g = tool.group()
+        except Exception:                                    # noqa: BLE001
+            g = None
+        if g is not state["sel"]:
+            state["sel"] = g
+            if tool.last is not None and tool.last["group"] is not g:
+                tool.last = None
+            panel.refresh()
+
+    timer = QTimer(panel); timer.timeout.connect(tick); timer.start(300)
+    panel._timer = timer
+    try:
+        app.add_menu_action(T("Sheet Metal: base plate"), panel.create_plate)
+        app.add_menu_action(T("Sheet Metal: sheet loft"), panel.create_loft)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return panel, dock
