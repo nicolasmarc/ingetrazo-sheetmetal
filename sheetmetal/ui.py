@@ -721,6 +721,7 @@ class Tool:
 
     def move(self, ev):
         if self.mode is not None:
+            self.take_keys()
             if self.dims["frozen"] is not None:               # typing: the preview stays put
                 return False
             o, u = self._ray(ev.position())
@@ -795,6 +796,14 @@ class Tool:
         return True
 
     DIM_MODES = ("hole", "form", "gusset", "rib")
+
+    def take_keys(self):
+        """With a placing tool armed and the pointer over the view, what is typed goes to
+        its dimensions, wherever the keyboard was (the panel's button, a field)."""
+        from PySide6.QtCore import Qt
+        vp = self.vp
+        if self.mode in self.DIM_MODES and vp is not None and not vp.hasFocus():
+            vp.setFocus(Qt.OtherFocusReason)
 
     def end_dims(self):
         self.dims = {"target": 0, "buf": "", "locks": {}, "frozen": None}
@@ -1204,6 +1213,8 @@ class DragFilter:
         class _F(QObject):
             def eventFilter(self, obj, ev):                   # noqa: N802
                 try:
+                    if obj is not outer.tool.vp:             # another project's view, behind
+                        return False
                     return outer.filter(ev)
                 except Exception:                            # noqa: BLE001
                     import traceback
@@ -1212,6 +1223,20 @@ class DragFilter:
 
         self.tool = tool
         self.obj = _F()
+        self._on = []                                        # the views it watches
+
+    def hook(self, app):
+        """Watch every project's view: each tab has its own, the ones opened later too."""
+        try:
+            views = list(app.window.all_viewports())
+        except Exception:                                    # noqa: BLE001
+            views = []
+        if app.viewport is not None and all(v is not app.viewport for v in views):
+            views.append(app.viewport)
+        for v in views:
+            if v is not None and all(v is not w for w in self._on):
+                v.installEventFilter(self.obj)
+                self._on.append(v)
 
     def filter(self, ev):
         from PySide6.QtCore import QEvent, Qt
@@ -2215,6 +2240,7 @@ def make_panel(app):
                 return
             self.tool.mode = mode
             self.tool.ghost = None
+            self.tool.take_keys()
             msg = {"hinge1": T("Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). "
                                "Two plates selected: the hinge joins them."),
                    "hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
@@ -3111,16 +3137,20 @@ def setup_ui(app):
     tool = panel.tool
     app.add_overlay(tool.paint)
     flt = DragFilter(tool)
-    app.viewport.installEventFilter(flt.obj)
+    flt.hook(app)
     panel._filter = flt
     try:
-        app.on_document_changed(lambda *a: (panel.refresh_units(), panel.refresh()))
+        app.on_document_changed(lambda *a: (flt.hook(app), panel.refresh_units(), panel.refresh()))
     except Exception:                                        # noqa: BLE001
         pass
     # follow the selection (the host has no selection signal: a light timer)
     state = {"sel": None}
 
     def tick():
+        try:
+            flt.hook(app)
+        except Exception:                                    # noqa: BLE001
+            pass
         try:
             g = tool.group()
         except Exception:                                    # noqa: BLE001

@@ -878,3 +878,39 @@ def test_typed_dimensions_on_a_loft_and_along_a_bend(win):
     gs = [x for x in vp.scene.groups if ui.part_of(x).get("role") == "gusset"]
     A, B = ui.FT.bend_span(ui.part_of(pg), fid); e = (B - A) / np.linalg.norm(B - A)
     assert len(gs) == 1 and float((np.asarray(ui.part_of(gs[0])["base"]["origin"]) - A) @ e) == pytest.approx(0.045)
+
+
+def test_typing_reaches_the_dimensions_from_the_panel_and_in_a_new_tab(win):
+    """The keyboard is on the panel's button after arming; typing still goes to the
+    dimensions once the pointer is over the view. A project opened later in a tab too."""
+    app, w = win
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool
+
+    def real_key(key, text=""):
+        target = QApplication.focusWidget() or w
+        for t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            QApplication.sendEvent(target, QKeyEvent(t, key, Qt.NoModifier, text))
+        _pump(app, 0.02)
+
+    for new_tab in (False, True):
+        if new_tab:
+            w._new_document(); _pump(app, 0.3)
+            panel._filter.hook(panel.app)
+        vp = w.viewport
+        vp.scene.groups.clear(); vp.scene.selection.clear()
+        g = panel.create_plate(); _pump(app, 0.05)
+        w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+        b = ui.part_of(g)["base"]; O = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+        panel.hd.set_metres(0.01); panel.hn.setValue(1)
+        panel.hd.setFocus(); _pump(app, 0.05)                           # the keyboard on a field of the panel
+        panel.arm("hole")
+        _mouse(app, vp, "move", tool.px([O + 0.2 * u + 0.1 * v])[0][0])
+        assert QApplication.focusWidget() is vp
+        for ch in f"{ui.to_number(0.035, ui.doc_unit()):g}":
+            real_key(Qt.Key_0 + int(ch) if ch.isdigit() else Qt.Key_Period, ch)
+        real_key(Qt.Key_Return); real_key(Qt.Key_Return)
+        hs = ui.part_of(g).get("holes", [])
+        assert len(hs) == 1 and hs[0]["c"][0] == pytest.approx(0.035), new_tab

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.14
+
+- FR : la saisie des cotes ne marchait pas : le clavier restait sur le panneau (bouton ou champ) après avoir armé l'outil. Le clavier passe maintenant à la vue dès qu'un outil à cotes est armé et que le pointeur la survole. Les projets ouverts plus tard dans un onglet sont aussi suivis (glisser-tirer, aperçus, cotes).
+- EN: typing dimensions did not work: the keyboard stayed on the panel (button or field) after arming the tool. The keyboard now goes to the view as soon as a tool with dimensions is armed and the pointer is over it. Projects opened later in a tab are followed too (push-pull, previews, dimensions).
+
 ## 0.3.13
 
 - FR : cotes saisissables aussi pour les perçages sur un lissage (← → mesurées le long du développé depuis le joint, ↓ ↑ le long de la génératrice depuis le bas et le haut) et pour les goussets et nervures (← → le long du pli, depuis ses extrémités jusqu'au premier et au dernier). Les goussets et nervures suivent maintenant le curseur le long du pli au lieu d'être toujours centrés.
