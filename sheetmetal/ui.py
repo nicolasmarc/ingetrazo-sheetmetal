@@ -231,6 +231,8 @@ def transform_part(part, R, t):
             A = np.delete(A, 0, axis=0)                      # the seam point goes...
             p["bottom3"] = A.tolist(); p["top3"] = B.tolist()
             p["seam"] = len(A) - 1                           # ...its edge is now the last one
+        for h in p.get("holes", []):
+            h["p3"] = P(h["p3"]); h["ax3"] = D(h["ax3"])
         p["bottom3"] = [P(q) for q in p["bottom3"]]
         p["top3"] = [P(q) for q in p["top3"]]
         p["origin"] = P(p.get("origin", (0, 0, 0)))
@@ -1161,6 +1163,24 @@ def make_panel(app):
                 pass
             self.brake.valueChanged.connect(lambda v: _QS().setValue("sheetmetal/brake_step", float(v)))
             row.addWidget(self.brake)
+            row = QHBoxLayout(); gl.addLayout(row)
+            row.addWidget(QLabel(T("Bend angles in the DXF")))
+            self.bstyle = QComboBox()
+            self.bstyle.addItem(T("Signed: 90°, -125°"), "signed")
+            self.bstyle.addItem(T("With UP / DOWN: 90° UP"), "updown")
+            self.bstyle.setToolTip(T("Minus: the bend goes down, away from whoever looks at the drawing."))
+            self.bmeasure = QComboBox()
+            self.bmeasure.addItem(T("Bend angle"), "bend")
+            self.bmeasure.addItem(T("Included angle"), "included")
+            self.bmeasure.setToolTip(T("Bend angle: how far the sheet turns (90° for a square bend). "
+                                       "Included angle: what is left between the two faces (180° − bend)."))
+            for box, k, dflt in ((self.bstyle, "sheetmetal/bend_style", "signed"),
+                                 (self.bmeasure, "sheetmetal/bend_measure", "bend")):
+                i_ = box.findData(_QS().value(k, dflt) or dflt)
+                box.setCurrentIndex(i_ if i_ >= 0 else 0)
+                box.currentIndexChanged.connect(
+                    lambda _i, b=box, k=k: _QS().setValue(k, b.currentData()))
+            row.addWidget(self.bstyle); row.addWidget(self.bmeasure)
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -1178,8 +1198,8 @@ def make_panel(app):
             f.addRow(T("Count in a row"), self.hn)
             f.addRow(T("Pitch"), self.hp)
             self.btn_hole = QPushButton(icon("hole"), T("Place: click on a flat face of the part"))
-            self.btn_hole.setToolTip(T("The row runs along the face's bend (or its longest edge), "
-                                       "centred where you click. Folded parts, and parts made from faces."))
+            self.btn_hole.setToolTip(T("The row runs along the face's bend (or its longest edge; on a loft: round it), "
+                                       "centred where you click. Folded parts, lofts, parts made from faces."))
             self.btn_hole_clear = QPushButton(T("Remove the holes of the selected part"))
             f.addRow(self.btn_hole); f.addRow(self.btn_hole_clear)
 
@@ -1672,6 +1692,8 @@ def make_panel(app):
                 return
             new = self._loft_part()
             new["origin"] = part["origin"]; new["flat"] = part.get("flat", False)
+            if part.get("holes"):
+                new["holes"] = copy.deepcopy(part["holes"])      # anchored in 3D: they follow
             try:
                 LO.rulings(new)
             except ValueError:
@@ -1790,7 +1812,8 @@ def make_panel(app):
 
         def dxf_labels(self):
             return {"up": T("UP"), "down": T("DOWN"), "rib": T("RIB"),
-                    "brake_step": float(self.brake.value())}
+                    "brake_step": float(self.brake.value()),
+                    "style": self.bstyle.currentData(), "measure": self.bmeasure.currentData()}
 
         # ---- clicks on the part: holes, gussets, ribs
         def arm(self, mode):
@@ -1815,7 +1838,12 @@ def make_panel(app):
                 part = part_of(g)
                 if part.get("flat") or part.get("kind") not in kinds:
                     continue
-                h = FT.ray_panel(part, O, D) if part["kind"] == "folded" else FT.ray_surface(part, O, D)
+                if part["kind"] == "folded":
+                    h = FT.ray_panel(part, O, D)
+                elif part["kind"] == "loft":
+                    h = FT.ray_tris([T3 for T3, _T2 in LO.facets(part)], O, D)
+                else:
+                    h = FT.ray_surface(part, O, D)
                 if h is not None and (best is None or h[0] < best[2][0]):
                     best = (g, part, h)
             return best
@@ -1847,7 +1875,7 @@ def make_panel(app):
             return lambda c, ax: FT.row_of_holes(c, ax, self.hd.metres(), self.hn.value(), self.hp.metres())
 
         def place_holes(self, O, D):
-            hit = self._hit(O, D)
+            hit = self._hit(O, D, ("folded", "surface", "loft"))
             if hit is None:
                 self._say(T("No flat face of a sheet part there."))
                 return None
@@ -1866,6 +1894,23 @@ def make_panel(app):
                 self.refresh()
                 return g
             pt = np.asarray(h[2], float)
+            if part["kind"] == "loft":
+                T3 = LO.facets(part)[h[1]][0]
+                n = np.cross(T3[1] - T3[0], T3[2] - T3[0])
+                ax = np.cross(n, T3[1] - T3[0]); ax = ax / max(np.linalg.norm(ax), 1e-18)
+                holes = []
+                for q in make((0.0, 0.0), (1.0, 0.0)):
+                    x = {k: v for k, v in q.items() if k not in ("c", "a")}
+                    x.update({"p3": pt.tolist(), "ax3": ax.tolist(), "off": float(q["c"][0])})
+                    holes.append(x)
+                why = LO.holes_fit(part, holes)
+                if why:
+                    self._say(Tool.reason_text((why, None)))
+                    return None
+                new = copy.deepcopy(part); new["holes"] = list(part.get("holes", [])) + holes
+                self.tool.commit(g, new)
+                self.refresh()
+                return g
 
             def outlines(a, X, Y, border):
                 c = (float((pt - a) @ X), float((pt - a) @ Y))
@@ -1883,7 +1928,7 @@ def make_panel(app):
             items = []
             for g in self.tool.groups():
                 part = part_of(g)
-                if part.get("kind") == "folded" and part.get("holes"):
+                if part.get("kind") in ("folded", "loft") and part.get("holes"):
                     p = copy.deepcopy(part); p["holes"] = []
                     items.append((g, p))
             if items:
@@ -2079,7 +2124,9 @@ def make_panel(app):
                              T("Area {a} · mass {m} kg", a=fmt_area(rp["area"]), m=f"{rp['mass']:.2f}"),
                              T("Largest stretch {s} %", s=f"{rp['stretch'] * 100:.2f}"),
                              T("Seam length {l}", l=fmt_len(rp["seam"]))]
-                    probs = []
+                    probs = [(c, None, v) for c, v in LO.hole_checks(part)]
+                    if part.get("holes"):
+                        lines.append(T("{n} holes or slots", n=len(part["holes"])))
                 else:
                     rp = M.flat_report(part)
                     kname = {"din6935": "DIN 6935", "handbook": "Machinery's Handbook",

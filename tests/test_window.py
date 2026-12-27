@@ -443,3 +443,29 @@ def test_holes_gussets_ribs_tabs_and_bill(win, tmp_path):
     from core.history import MoveGroupCommand
     vp.history.execute(MoveGroupCommand(gs[0], V(0.0, 0.0, 0.05))); _pump(app, 0.05)
     assert panel.joint_problems(ui.part_of(gs[0]))
+
+
+def test_holes_on_a_loft_by_click_and_signed_angles(win, tmp_path):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_loft(); _pump(app, 0.05)
+    part = ui.part_of(g)
+    fac = ui.LO.facets(part)
+    k = max(range(len(fac)), key=lambda k: np.linalg.norm(np.cross(fac[k][0][1] - fac[k][0][0],
+                                                                   fac[k][0][2] - fac[k][0][0])))
+    T3 = fac[k][0]; c = T3.mean(0); n = np.cross(T3[1] - T3[0], T3[2] - T3[0]); n /= np.linalg.norm(n)
+    panel.hshape.setCurrentIndex(0); panel.hd.set_metres(0.015); panel.hn.setValue(2); panel.hp.set_metres(0.04)
+    panel.arm("hole")
+    assert panel.pick(c + n * 2.0, -n) is g
+    assert len(ui.part_of(g)["holes"]) == 2
+    V, F = ui.solid_of(ui.part_of(g))
+    assert len(F) > 0
+    panel.set_flat(True); panel.set_flat(False)
+    panel.bstyle.setCurrentIndex(0); panel.bmeasure.setCurrentIndex(0)
+    vp.scene.selection.clear(); vp.scene.selection.add(g)
+    txt = open(panel.export_dxf(str(tmp_path / "l.dxf")), encoding="cp1252").read()
+    assert txt.count("\nHOLE\n") >= 2 and "%%d" in txt and "HAUT" not in txt
+    panel.bstyle.setCurrentIndex(1)
+    txt = open(panel.export_dxf(str(tmp_path / "l2.dxf")), encoding="cp1252").read()
+    assert "HAUT" in txt or "BAS" in txt

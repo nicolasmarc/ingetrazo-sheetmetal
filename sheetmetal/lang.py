@@ -225,7 +225,7 @@ FR = {
     'Tabs per edge': 'Tenons par arête',
     'The edges of one part that rest on a face of the other get tabs, the face gets the slots. A gusset and its folded part, two plates of a welded box...': "Les arêtes d'une pièce qui reposent sur une face de l'autre reçoivent des tenons, la face reçoit les mortaises. Un gousset et sa pièce pliée, deux plaques d'un caisson soudé...",
     'The holes must stay inside one flat face.': 'Les perçages doivent rester dans une seule face plane.',
-    "The row runs along the face's bend (or its longest edge), centred where you click. Folded parts, and parts made from faces.": 'La ligne suit le pli de la face (ou sa plus longue arête), centrée là où tu cliques. Tôles pliées et tôles faites de faces.',
+    "The row runs along the face's bend (or its longest edge; on a loft: round it), centred where you click. Folded parts, lofts, parts made from faces.": 'La ligne suit le pli de la face (ou sa plus longue arête ; sur un lissage : elle en fait le tour), centrée là où tu cliques. Tôles pliées, lissages, tôles faites de faces.',
     'There is no sheet part in the model.': "Il n'y a aucune tôle dans le modèle.",
     'Total mass': 'Masse totale',
     "Triangular plates welded in the bend's corner, corner cut to clear the radius. Each is a part of its own, with its flat pattern.": "Plaques triangulaires soudées dans l'angle du pli, coin chanfreiné pour dégager le rayon. Chacune est une pièce à part, avec son développé.",
@@ -239,6 +239,13 @@ FR = {
     '{n} tabs on {e} edges of {a}, slots in {b}': '{n} tenons sur {e} arêtes de {a}, mortaises dans {b}',
     'Ø or slot length': 'Ø ou longueur de lumière',
     "Two holes overlap": "Deux perçages se chevauchent",
+    'Bend angles in the DXF': 'Angles de pli dans le DXF',
+    'Signed: 90°, -125°': 'Signés : 90°, -125°',
+    'With UP / DOWN: 90° UP': 'Avec HAUT / BAS : 90° HAUT',
+    'Minus: the bend goes down, away from whoever looks at the drawing.': "Moins : le pli part vers le bas, à l'opposé de celui qui regarde le dessin.",
+    'Bend angle': 'Angle de pliage',
+    'Included angle': 'Angle intérieur',
+    'Bend angle: how far the sheet turns (90° for a square bend). Included angle: what is left between the two faces (180° − bend).': "Angle de pliage : de combien la tôle tourne (90° pour un pli d'équerre). Angle intérieur : ce qui reste entre les deux faces (180° − pliage).",
 }
 
 ES = {
@@ -423,7 +430,7 @@ ES = {
     'Tabs per edge': 'Lengüetas por arista',
     'The edges of one part that rest on a face of the other get tabs, the face gets the slots. A gusset and its folded part, two plates of a welded box...': 'Las aristas de una pieza que apoyan en una cara de la otra reciben lengüetas, la cara recibe las ranuras. Una cartela y su pieza plegada, dos placas de un cajón soldado...',
     'The holes must stay inside one flat face.': 'Los agujeros deben quedar dentro de una sola cara plana.',
-    "The row runs along the face's bend (or its longest edge), centred where you click. Folded parts, and parts made from faces.": 'La fila sigue el doblez de la cara (o su arista más larga), centrada donde pulsas. Chapas plegadas y chapas de caras.',
+    "The row runs along the face's bend (or its longest edge; on a loft: round it), centred where you click. Folded parts, lofts, parts made from faces.": 'La fila sigue el doblez de la cara (o su arista más larga; en una transición: la rodea), centrada donde pulsas. Chapas plegadas, transiciones, chapas de caras.',
     'There is no sheet part in the model.': 'No hay ninguna chapa en el modelo.',
     'Total mass': 'Masa total',
     "Triangular plates welded in the bend's corner, corner cut to clear the radius. Each is a part of its own, with its flat pattern.": 'Placas triangulares soldadas en el rincón del doblez, esquina cortada para librar el radio. Cada una es una pieza propia, con su desarrollo.',
@@ -437,6 +444,13 @@ ES = {
     '{n} tabs on {e} edges of {a}, slots in {b}': '{n} lengüetas en {e} aristas de {a}, ranuras en {b}',
     'Ø or slot length': 'Ø o largo de ranura',
     "Two holes overlap": "Dos agujeros se solapan",
+    'Bend angles in the DXF': 'Ángulos de doblez en el DXF',
+    'Signed: 90°, -125°': 'Con signo: 90°, -125°',
+    'With UP / DOWN: 90° UP': 'Con ARRIBA / ABAJO: 90° ARRIBA',
+    'Minus: the bend goes down, away from whoever looks at the drawing.': 'Menos: el doblez va hacia abajo, al lado opuesto de quien mira el dibujo.',
+    'Bend angle': 'Ángulo de doblez',
+    'Included angle': 'Ángulo interior',
+    'Bend angle: how far the sheet turns (90° for a square bend). Included angle: what is left between the two faces (180° − bend).': 'Ángulo de doblez: cuánto gira la chapa (90° en un doblez a escuadra). Ángulo interior: lo que queda entre las dos caras (180° − doblez).',
 }
 
 TABLES = {"fr": FR, "es": ES}

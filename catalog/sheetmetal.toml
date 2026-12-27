@@ -2,12 +2,12 @@
 # NOT SUBMITTED: draft for when Nicolas says "publie". Rebuild the zip and copy its sha256.
 
 id = "sheetmetal"
-version = "0.3.0"
+version = "0.3.1"
 author = "Nicolas Marc"
 author_url = "https://github.com/nicolasmarc"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nicolasmarc/ingetrazo-sheetmetal"
-download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.0/sheetmetal-0.2.9.zip"
+download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.1/sheetmetal-0.2.9.zip"
 sha256 = "TO_FILL"
 ingetrazo = "0.6.6"
 tags = ["fabrication", "drawing"]

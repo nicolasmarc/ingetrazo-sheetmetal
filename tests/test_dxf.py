@@ -33,7 +33,7 @@ def test_folded_flat_pattern_in_mm_and_inches():
         bends = [e for e in msp if e.dxftype() == "LINE" and e.dxf.layer == "BEND"]
         texts = sorted(e.dxf.text for e in msp if e.dxftype() == "TEXT")
         assert len(bends) == 2 and len(texts) == 2
-    assert texts[0].startswith("90.0%%d DOWN") and texts[1].startswith("90.0%%d UP")
+    assert texts[0].startswith("-90%%d ") and texts[1].startswith("90%%d ")
 
 
 def test_loft_flat_pattern():
@@ -47,3 +47,12 @@ def test_loft_flat_pattern():
     area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
     assert area == pytest.approx(LO.report(p)["area"] * 1e6, rel=1e-6)
     assert sum(1 for e in msp if e.dxftype() == "LINE" and e.dxf.layer == "BEND") == 8
+
+
+def test_bend_label_styles():
+    up = math.radians(90.0); dn = math.radians(125.0)
+    assert dxf.bend_text(up, True, {}) == "90%%d"
+    assert dxf.bend_text(dn, False, {}) == "-125%%d"
+    assert dxf.bend_text(math.radians(53.13), False, {}) == "-53.1%%d"
+    assert dxf.bend_text(dn, False, {"measure": "included"}) == "-55%%d"
+    assert dxf.bend_text(up, True, {"style": "updown", "up": "HAUT"}) == "90%%d HAUT"

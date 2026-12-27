@@ -185,6 +185,51 @@ def test_surface_inner_bends_carry_angle_and_direction():
     apex = np.array([0.0, -0.1, 0.25])
     polys = [[apex, a[k], a[k + 1]] for k in range(8)]
     p = MF.new_surface(polys)
-    d = dxf.flat_drawing(p, {"up": "UP", "down": "DOWN"})
+    d = dxf.flat_drawing(p, {"style": "updown", "up": "UP", "down": "DOWN"})
     assert len(d["brake"]) == 7 and not d["bend"] and len(d["text"]) == 7
     assert len({x[2].split()[1] for x in d["text"]}) == 1            # all the same way
+
+
+def _loft_with_holes():
+    p = LO.new_loft({"shape": "rect", "w": 0.4, "d": 0.4}, {"shape": "circle", "dia": 0.26}, 0.32)
+    fac = LO.facets(p)
+    k = max(range(len(fac)), key=lambda k: np.linalg.norm(np.cross(fac[k][0][1] - fac[k][0][0],
+                                                                   fac[k][0][2] - fac[k][0][0])))
+    T3 = fac[k][0]; p3 = T3.mean(0)
+    ax = np.cross(np.cross(T3[1] - T3[0], T3[2] - T3[0]), T3[1] - T3[0]); ax /= np.linalg.norm(ax)
+    holes = [{"p3": p3.tolist(), "ax3": ax.tolist(), "off": o, "d": 0.02} for o in (-0.04, 0.0, 0.04)]
+    return p, holes
+
+
+def test_holes_in_a_loft():
+    p, holes = _loft_with_holes()
+    assert LO.holes_fit(p, holes) is None
+    q = dict(p, holes=holes)
+    cut = 3 * abs(FT.area2(FT.hole_outline({"c": [0, 0], "d": 0.02})))
+    assert LO.report(p)["area"] - LO.report(q)["area"] == pytest.approx(cut, rel=1e-6)
+    V, F = LO.solid(q)
+    assert _closed(V, F)
+    assert _vol(V, F) == pytest.approx(LO.report(q)["area"] * p["t"], rel=3e-3)
+    Vf, Ff = LO.solid(dict(q, flat=True))
+    assert _closed(Vf, Ff) and _vol(Vf, Ff) == pytest.approx(LO.report(q)["area"] * p["t"], rel=1e-9)
+    assert len(dxf.flat_drawing(q)["hole"]) == 3
+    assert LO.hole_checks(q) == []
+    # the same holes again overlap; a hole on the seam crosses the border
+    assert LO.holes_fit(q, holes[:1]) == "hole_overlap"
+    A, _n, B, _m = LO.sections(p)
+    seam = [{"p3": ((A[0] + B[0]) / 2).tolist(), "ax3": [1.0, 0.0, 0.0], "off": 0.0, "d": 0.02}]
+    assert LO.holes_fit(p, seam) == "hole_edge"
+
+
+def test_loft_holes_survive_a_rigid_move():
+    from sheetmetal import ui
+    p, holes = _loft_with_holes()
+    q = dict(p, holes=holes)
+    a = math.radians(30); R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+    m = ui.transform_part(q, R, np.array([1.0, 2.0, 0.0]))
+    assert LO.report(m)["area"] == pytest.approx(LO.report(q)["area"], rel=1e-9)
+    H0 = LO.hole_outlines(q); H1 = LO.hole_outlines(m)
+    c0 = [np.mean(h, axis=0) for h in H0]; c1 = [np.mean(h, axis=0) for h in H1]
+    d0 = [np.linalg.norm(c0[i] - c0[j]) for i in range(3) for j in range(i)]
+    d1 = [np.linalg.norm(c1[i] - c1[j]) for i in range(3) for j in range(i)]
+    assert d0 == pytest.approx(d1, abs=1e-9)

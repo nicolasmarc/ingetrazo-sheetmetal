@@ -95,6 +95,20 @@ def _split_holes(out, loops):
     out["hole"] += [lp for k, lp in enumerate(loops) if k != o]
 
 
+def bend_text(ang, is_up, labels):
+    """A bend's label: ``90°`` / ``-125°`` (signed: minus = DOWN), or ``90° UP``.
+
+    ``labels["style"]``: "signed" (default) or "updown"; ``labels["measure"]``: "bend"
+    (how far the sheet turns, default) or "included" (the angle left between the faces)."""
+    a = math.degrees(abs(ang))
+    if labels.get("measure") == "included":
+        a = 180.0 - a
+    num = f"{a:.1f}".rstrip("0").rstrip(".")
+    if labels.get("style", "signed") == "updown":
+        return f"{num}%%d {labels.get('up', 'UP') if is_up else labels.get('down', 'DOWN')}"
+    return f"{'' if is_up else '-'}{num}%%d"
+
+
 def _label(a, b, h, txt, out):
     d = np.asarray(b) - np.asarray(a)
     rot = math.degrees(math.atan2(d[1], d[0]))
@@ -114,6 +128,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
         fa, fb = LO.unfold(part)
         pts, tris = LO._flat_outline(fa, fb)
         _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), [list(x) for x in tris])])
+        out["hole"] += [list(H) for H in LO.hole_outlines(part)]
         _A, _B, seq, folds = LO.rulings(part)
         for s in range(1, len(seq) - 1):
             (out["bend"] if s in folds else out["ruling"]).append((fa[s], fb[s]))
@@ -122,7 +137,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
         for s, ang, is_up in LO.brake_lines(part, step):
             if step > 0:
                 out["brake"].append((fa[s], fb[s]))
-            _label(fa[s], fb[s], h, f"{math.degrees(ang):.1f}%%d {up if is_up else down}", out)
+            _label(fa[s], fb[s], h, bend_text(ang, is_up, labels), out)
         return out
     if part.get("kind") == "surface":
         pts, tris, res = MF.flat_mesh(part)
@@ -151,7 +166,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             c1 = sum(P[x] for x in src[t1]) / 3
             is_up = float((c1 - P[i]) @ n0) > 0
             (out["bend"] if math.degrees(abs(ang)) >= MF.BEND_DEG else out["brake"]).append((a, b))
-            _label(a, b, h, f"{math.degrees(abs(ang)):.1f}%%d {up if is_up else down}", out)
+            _label(a, b, h, bend_text(ang, is_up, labels), out)
         return out
     pts, loops, lines = M.flat_pieces(part)
     _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)])
@@ -167,7 +182,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             ang = math.degrees(math.atan2(d[1], d[0]))
             if ang > 90 or ang < -90:
                 ang += 180
-            txt = f"{math.degrees(abs(f['angle'])):.1f}%%d {up if f['angle'] > 0 else down} R{part['r'] * per_metre:.4g}"
+            txt = bend_text(f["angle"], f["angle"] > 0, labels) + f" R{part['r'] * per_metre:.4g}"
             out["text"].append(((a + b) / 2, max(t * 2.5, 0.003), txt, ang))
         else:
             out["limit"].append((a, b))

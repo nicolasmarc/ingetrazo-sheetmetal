@@ -301,10 +301,16 @@ def ray_panel(part, O, D):
 
 def ray_surface(part, O, D):
     """Where a ray meets a surface part: ``(distance, triangle index, point 3D)`` or None."""
+    P = np.asarray(part["points"], float)
+    return ray_tris([(P[i], P[j], P[k]) for i, j, k in part["tris"]], O, D)
+
+
+def ray_tris(tris, O, D):
+    """Where a ray first meets triangles ``[(a, b, c)]``: ``(distance, index, point)`` or None."""
     O = np.asarray(O, float); D = np.asarray(D, float)
-    P = np.asarray(part["points"], float); best = None
-    for ti, (i, j, k) in enumerate(part["tris"]):
-        a, b, c = P[i], P[j], P[k]
+    best = None
+    for ti, (a, b, c) in enumerate(tris):
+        a, b, c = np.asarray(a, float), np.asarray(b, float), np.asarray(c, float)
         e1, e2 = b - a, c - a
         h = np.cross(D, e2); det = float(e1 @ h)
         if abs(det) < 1e-18:
@@ -689,4 +695,103 @@ def longest_edge_dir(P):
         if ln > best[0]:
             best = (ln, d / ln)
     return best[1]
+
+
+# --------------------------------------------------------------------------- convex pieces
+def clip_half(P, a, b, keep_left=True):
+    """The part of convex polygon ``P`` left (or right) of the line a→b."""
+    out = []
+    n = len(P)
+    def side(q):
+        v = (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+        return v if keep_left else -v
+    for i in range(n):
+        p, q = P[i], P[(i + 1) % n]
+        sp, sq = side(p), side(q)
+        if sp >= 0:
+            out.append(p)
+        if (sp >= 0) != (sq >= 0) and abs(sp - sq) > 1e-30:
+            s_ = sp / (sp - sq)
+            out.append(np.asarray(p, float) + s_ * (np.asarray(q, float) - np.asarray(p, float)))
+    return out
+
+
+def convex_minus(A, H, eps=1e-16):
+    """Convex polygon ``A`` minus convex polygon ``H`` (both counter-clockwise), as
+    disjoint convex pieces."""
+    H = [np.asarray(q, float) for q in H]
+    if area2(H) < 0:
+        H = H[::-1]
+    pieces = []; rest = [np.asarray(q, float) for q in A]
+    for i in range(len(H)):
+        a, b = H[i], H[(i + 1) % len(H)]
+        out = clip_half(rest, a, b, keep_left=False)
+        if len(out) >= 3 and abs(area2(out)) > eps:
+            pieces.append(out)
+        rest = clip_half(rest, a, b, keep_left=True)
+        if len(rest) < 3 or abs(area2(rest)) <= eps:
+            return pieces
+    return pieces                                       # what is left lies inside H
+
+
+def _bbox_apart(P, Q) -> bool:
+    P = np.asarray(P); Q = np.asarray(Q)
+    return bool(np.any(P.max(0) < Q.min(0)) or np.any(Q.max(0) < P.min(0)))
+
+
+def cut_pieces(tris2, holes):
+    """Flat triangles ``[(tri id, [3 points])]`` less the hole outlines: conforming convex
+    pieces ``(points (N, 2), [(tri id, [vertex ids])])``, counter-clockwise, no T-junction."""
+    pieces = []
+    for tid, T in tris2:
+        T = [np.asarray(q, float) for q in T]
+        if area2(T) < 0:
+            T = T[::-1]
+        cur = [T]
+        for H in holes:
+            nxt = []
+            for P in cur:
+                nxt += [P] if _bbox_apart(P, H) else convex_minus(P, H)
+            cur = nxt
+        pieces += [(tid, P) for P in cur]
+    pts = []; key = {}
+    def vid(q):
+        k = (int(round(q[0] / 1e-10)), int(round(q[1] / 1e-10)))
+        if k not in key:
+            key[k] = len(pts); pts.append(np.asarray(q, float))
+        return key[k]
+    loops = []
+    for tid, P in pieces:
+        lp = []
+        for q in P:
+            i = vid(q)
+            if not lp or lp[-1] != i:
+                lp.append(i)
+        if len(lp) > 1 and lp[0] == lp[-1]:
+            lp.pop()
+        if len(lp) >= 3:
+            loops.append((tid, lp))
+    X = np.asarray(pts)
+    out = []
+    for tid, lp in loops:                                 # mend T-junctions
+        new = []
+        for k in range(len(lp)):
+            a, b = lp[k], lp[(k + 1) % len(lp)]
+            new.append(a)
+            A_, B_ = X[a], X[b]
+            d = B_ - A_; L = float(d @ d)
+            if L < 1e-24:
+                continue
+            lo = np.minimum(A_, B_) - 1e-9; hi = np.maximum(A_, B_) + 1e-9
+            cand = np.where(np.all((X >= lo) & (X <= hi), axis=1))[0]
+            on = []
+            for c in cand:
+                if c in (a, b):
+                    continue
+                s_ = float((X[c] - A_) @ d) / L
+                if 1e-9 < s_ < 1 - 1e-9 and np.linalg.norm(A_ + s_ * d - X[c]) < 1e-9:
+                    on.append((s_, int(c)))
+            new += [c for _s, c in sorted(on)]
+        out.append((tid, new))
+    return X, out
 

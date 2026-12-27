@@ -523,6 +523,8 @@ def solid(part):
     """``(vertices, faces)``: the sheet thickened (folded), or its flat pattern as a plate."""
     from .model import thicken
     t = float(part["t"])
+    if part.get("holes"):
+        return holed_flat_solid(part) if part.get("flat") else holed_solid(part)
     if part.get("flat"):
         return flat_solid(part)
     return _ruled_solid(part, t)
@@ -681,6 +683,9 @@ def report(part) -> dict:
     A, B, seq, folds = rulings(part)
     seam = float(np.linalg.norm(A[seq[0][0]] - B[seq[0][1]]))
     t = float(part["t"])
+    if part.get("holes"):
+        from . import features as FT
+        area -= sum(abs(FT.area2(H)) for H in hole_outlines(part))
     return {"size": (max(best), min(best)), "area": area,
             "mass": area * t * rules.material(part.get("material", "steel"))["density"],
             "stretch": stretch(part), "seam": seam, "folds": len(folds)}
@@ -755,4 +760,244 @@ def brake_lines(part, step_deg=0.0):
             close()
     close()
     return out
+
+
+# --------------------------------------------------------------------------- holes
+def facets(part):
+    """Each facet of the sheet: ``(3D corners (3, 3), flat corners (3, 2))``, in the walk's
+    order (the flat pattern as :func:`unfold` gives it)."""
+    A, B, seq, _f = rulings(part)
+    fa, fb = unfold(part)
+    out = []
+    for s in range(len(seq) - 1):
+        (i0, j0), (i1, j1) = seq[s], seq[s + 1]
+        if i1 != i0:
+            out.append((np.array([A[i0], B[j0], A[i1]]), np.array([fa[s], fb[s], fa[s + 1]])))
+        else:
+            out.append((np.array([A[i0], B[j0], B[j1]]), np.array([fa[s], fb[s], fb[s + 1]])))
+    return out
+
+
+def _bary(P, q):
+    """Barycentric weights of ``q`` (projected) in triangle ``P`` (3D or 2D), and the distance."""
+    a, b, c = P
+    v0, v1, v2 = b - a, c - a, q - a
+    d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+    d20, d21 = v2 @ v0, v2 @ v1
+    den = d00 * d11 - d01 * d01
+    if abs(den) < 1e-30:
+        return None, 1e18
+    v = (d11 * d20 - d01 * d21) / den; w = (d00 * d21 - d01 * d20) / den
+    u = 1 - v - w
+    lam = np.clip([u, v, w], 0, 1); lam = lam / lam.sum()
+    near = lam[0] * a + lam[1] * b + lam[2] * c
+    return np.array([u, v, w]), float(np.linalg.norm(q - near))
+
+
+def to_flat(part, p3, d3=None, fac=None):
+    """A point of the sheet (and a direction along it) in flat-pattern coordinates."""
+    fac = fac if fac is not None else facets(part)
+    best = None
+    for k, (T3, T2) in enumerate(fac):
+        w, dist = _bary(T3, np.asarray(p3, float))
+        if w is not None and (best is None or dist < best[0]):
+            best = (dist, k, w)
+    _d, k, w = best
+    T3, T2 = fac[k]
+    q = w[0] * T2[0] + w[1] * T2[1] + w[2] * T2[2]
+    if d3 is None:
+        return q, None
+    # the direction in the facet's edge basis, then laid flat
+    e1, e2 = T3[1] - T3[0], T3[2] - T3[0]
+    G = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
+    rhs = np.array([np.asarray(d3) @ e1, np.asarray(d3) @ e2])
+    try:
+        x, y = np.linalg.solve(G, rhs)
+    except np.linalg.LinAlgError:
+        return q, np.array([1.0, 0.0])
+    d2 = x * (T2[1] - T2[0]) + y * (T2[2] - T2[0])
+    return q, d2 / max(np.linalg.norm(d2), 1e-18)
+
+
+def hole_outlines(part, fac=None):
+    """The loft's holes, laid out in flat-pattern coordinates (counter-clockwise lists)."""
+    from . import features as FT
+    holes = part.get("holes") or []
+    if not holes:
+        return []
+    fac = fac if fac is not None else facets(part)
+    out = []
+    for h in holes:
+        c, ax = to_flat(part, h["p3"], h["ax3"], fac)
+        c = c + ax * float(h.get("off", 0.0))
+        hh = dict(h); hh["c"] = c.tolist()
+        if "d" not in h:
+            hh["a"] = math.atan2(ax[1], ax[0])
+        out.append(FT.hole_outline(hh)[::-1])
+    return out
+
+
+def flat_border(part):
+    """The flat pattern's outline (counter-clockwise), in :func:`unfold` coordinates."""
+    from .dxf import _loops
+    fa, fb = unfold(part)
+    pts, tris = _flat_outline(fa, fb)
+    loops = _loops(list(pts), [list(x) for x in tris])
+    from . import features as FT
+    lp = max(loops, key=lambda L: abs(FT.area2(L)))
+    return lp if FT.area2(lp) > 0 else lp[::-1]
+
+
+def holes_fit(part, new):
+    """Why ``new`` loft holes cannot go there ("hole_edge", "hole_overlap"), or None."""
+    from . import features as FT
+    border = flat_border(part)
+    fac = facets(part)
+    old = hole_outlines(part, fac)
+    q = dict(part); q["holes"] = list(new)
+    placed = []
+    for H in hole_outlines(q, fac):
+        if not FT._fits(H, border):
+            return "hole_edge"
+        if any(FT._overlap2(H, K) for K in old + placed):
+            return "hole_overlap"
+        placed.append(H)
+    return None
+
+
+def hole_checks(part):
+    """Loft holes crossing the flat pattern's border or overlapping: ``[(code, None)]``."""
+    from . import features as FT
+    if not part.get("holes"):
+        return []
+    border = flat_border(part)
+    Hs = hole_outlines(part)
+    out = []
+    for k, H in enumerate(Hs):
+        if not FT._fits(H, border):
+            out.append(("hole_edge", None))
+        elif any(FT._overlap2(H, K) for j, K in enumerate(Hs) if j != k):
+            out.append(("hole_overlap", None))
+    return out
+
+
+def _holed(part):
+    """The sheet with its holes cut: ``(flat points (N, 2), 3D points (N, 3), normals,
+    loops)``, loops counter-clockwise in the flat pattern."""
+    from . import features as FT
+    fac = facets(part)
+    holes = hole_outlines(part, fac)
+    X, loops = FT.cut_pieces([(k, T2) for k, (_T3, T2) in enumerate(fac)], holes)
+    P3 = np.zeros((len(X), 3)); N = np.zeros((len(X), 3)); done = np.zeros(len(X), bool)
+    tn = []
+    for T3, T2 in fac:
+        n = np.cross(T3[1] - T3[0], T3[2] - T3[0]); n = n / max(np.linalg.norm(n), 1e-18)
+        if FT.area2(T2) < 0:
+            n = -n
+        tn.append(n)
+    for tid, lp in loops:
+        T3, T2 = fac[tid]
+        for i in lp:
+            N[i] += tn[tid]
+            if not done[i]:
+                w, _d = _bary(T2, X[i])
+                P3[i] = w[0] * T3[0] + w[1] * T3[1] + w[2] * T3[2]; done[i] = True
+    ln = np.linalg.norm(N, axis=1, keepdims=True); ln[ln < 1e-15] = 1.0
+    return X, P3, N / ln, [lp for _t, lp in loops], [t for t, _l in loops], tn
+
+
+def holed_solid(part):
+    """The sheet with its holes, thickened along each ruling's own normal (as
+    :func:`_ruled_solid`): a fan's apex gets one offset point per ruling, joined by a wall."""
+    from . import features as FT
+    fac = facets(part)
+    _A, _B, seq, Nr = ruling_normals(part)
+    X, loops = FT.cut_pieces([(k, T2) for k, (_T3, T2) in enumerate(fac)], hole_outlines(part, fac))
+    h = float(part["t"]) / 2.0
+    # which corner of each facet is the apex (on both its rulings)
+    apex = []
+    for s_ in range(len(seq) - 1):
+        apex.append(1 if seq[s_ + 1][0] != seq[s_][0] else 0)
+
+    def normal_at(tid, q):
+        T3, T2 = fac[tid]
+        w, _d = _bary(T2, q)
+        k = apex[tid]; other = 1 - k
+        den = w[2] + w[other]
+        if den < 1e-9:
+            return None
+        tau = min(1.0, max(0.0, w[2] / den))
+        n = (1 - tau) * Nr[tid] + tau * Nr[tid + 1]
+        return n / max(np.linalg.norm(n), 1e-18)
+
+    def pos3(tid, q):
+        T3, T2 = fac[tid]
+        w, _d = _bary(T2, q)
+        return w[0] * T3[0] + w[1] * T3[1] + w[2] * T3[2]
+
+    verts = []; key = {}
+
+    def off(vid, p, n, sgn):
+        k = (vid, sgn) + tuple(np.round(n * 1e7).astype(np.int64))
+        if k not in key:
+            key[k] = len(verts); verts.append(p + sgn * h * n)
+        return key[k]
+
+    faces = []
+    edge_use = {}
+    split_walls = []
+    looped = []
+    for tid, lp in loops:
+        corners = []                                    # per mid corner: (key in, key out) pairs
+        for j, v in enumerate(lp):
+            q = X[v]; p = pos3(tid, q)
+            n = normal_at(tid, q)
+            if n is None:
+                qa = (q + X[lp[j - 1]]) / 2; qb = (q + X[lp[(j + 1) % len(lp)]]) / 2
+                n_in = normal_at(tid, qa); n_out = normal_at(tid, qb)
+                n_in = n_in if n_in is not None else Nr[tid]
+                n_out = n_out if n_out is not None else Nr[tid + 1]
+            else:
+                n_in = n_out = n
+            corners.append(((off(v, p, n_in, 1), off(v, p, n_in, -1)), (off(v, p, n_out, 1), off(v, p, n_out, -1))))
+        top = []; bot = []
+        for (ti, bi), (to, bo) in corners:
+            top += [ti] if ti == to else [ti, to]
+            bot += [bi] if bi == bo else [bi, bo]
+            if ti != to:
+                split_walls.append([ti, to, bo, bi])
+        faces.append(top); faces.append(bot[::-1])
+        for j, v in enumerate(lp):
+            u2 = lp[(j + 1) % len(lp)]
+            e = (min(v, u2), max(v, u2))
+            edge_use.setdefault(e, []).append((corners[j][1], corners[(j + 1) % len(lp)][0]))
+    for e, uses in edge_use.items():
+        if len(uses) == 1:
+            (ta, ba), (tb, bb) = uses[0]
+            faces.append([tb, ta, ba, bb])
+    faces += split_walls
+    V = np.asarray(verts)
+    clean = []
+    for f in faces:
+        g = [f[0]] + [x for k_, x in enumerate(f[1:], 1) if x != f[k_ - 1]]
+        if len(g) > 1 and g[0] == g[-1]:
+            g.pop()
+        if len(set(g)) >= 3:
+            clean.append(g)
+    return V, _orient(V, clean)
+
+
+def holed_flat_solid(part):
+    from .model import thicken
+    X, _P3, _N, loops, _t, _tn = _holed(part)
+    fa, fb = unfold(part)
+    pts, _tr = _flat_outline(fa, fb)
+    lo, hi = pts.min(0), pts.max(0)
+    A, _nA, B, _nB = sections(part)
+    z = min(A[:, 2].min(), B[:, 2].min())
+    centre = (np.vstack([A, B])[:, :2].min(0) + np.vstack([A, B])[:, :2].max(0)) / 2
+    sh = centre - (lo + hi) / 2
+    P = np.c_[X + sh, np.full(len(X), z)]
+    Nz = np.tile([0.0, 0.0, 1.0], (len(P), 1))
+    return thicken(P, Nz, loops, float(part["t"]))
 

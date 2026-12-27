@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — not released
+
+FR : perçages et lumières sur les lissages (clic sur la tôle ; la ligne fait le tour du lissage ; ancrés en 3D, ils suivent la pièce déplacée ou tournée ; découpe exacte dans le développé, solide fermé épaissi le long des génératrices). Angles de pli des DXF signés par défaut (90°, -125° : moins = vers le bas vu du dessin), ou avec HAUT / BAS ; angle de pliage ou angle intérieur (180° − pliage), choix mémorisés.
+
+EN: holes and slots on lofts (click on the sheet; the row runs round the loft; anchored in 3D, they follow the part when moved or turned; cut exactly in the flat pattern, closed solid thickened along the rulings). DXF bend angles signed by default (90°, -125°: minus = down as drawn), or with UP / DOWN; bend angle or included angle (180° − bend), choices remembered.
+
 ## 0.3.0 — not released
 
 FR : perçages et lumières (ronds, rectangulaires, en ligne avec entraxe) placés d'un clic sur une face plane, contrôlés (débord, chevauchement, distance au pli) ; goussets soudés (pièces à part, coin dégagé du rayon) ; nervures embouties sur un pli (repère RIB au développé) ; tenons et mortaises entre deux pièces, avec alerte si une pièce bouge ensuite ; nomenclature des tôles en CSV. DXF : calques HOLE, BRAKE, RIB ; chaque pli intérieur (génératrices d'un lissage, facettes d'un cône de tôle faite de faces) porte son angle et son sens UP / DOWN ; option « plis de presse tous les … ° » pour regrouper les génératrices d'un lissage.
