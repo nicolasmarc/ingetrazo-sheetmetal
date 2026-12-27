@@ -88,17 +88,47 @@ def _edge_angles(P):
     return np.arctan2(d[:, 1], d[:, 0])
 
 
+def top_frame(part):
+    """Centre and axes (u, v, n) of the top section's plane: ``tilt`` = [about X, about Y]
+    in degrees turns it about its own centre (0, 0: parallel to the bottom)."""
+    O = np.asarray(part.get("origin", (0, 0, 0)), float)
+    off = np.asarray(part.get("offset", (0, 0)), float)
+    c = O + np.array([off[0], off[1], float(part["height"])])
+    ax, ay = (math.radians(float(a)) for a in part.get("tilt", (0.0, 0.0)))
+    Rx = np.array([[1, 0, 0], [0, math.cos(ax), -math.sin(ax)], [0, math.sin(ax), math.cos(ax)]])
+    Ry = np.array([[math.cos(ay), 0, math.sin(ay)], [0, 1, 0], [-math.sin(ay), 0, math.cos(ay)]])
+    R = Ry @ Rx
+    return c, R[:, 0], R[:, 1], R[:, 2]
+
+
+def _supports(P, n_own, Q, toward):
+    """For each edge of the convex outline P (3D, CCW about ``n_own``): the point of Q on
+    the plane that holds the edge and touches the whole sheet (the first point of Q met
+    when a half-plane turns about the edge from outside, towards ``toward``)."""
+    best = []
+    m = len(P)
+    for i in range(m):
+        a, b = P[i], P[(i + 1) % m]
+        e = (b - a) / np.linalg.norm(b - a)
+        o = np.cross(e, n_own)                       # outward, in P's plane
+        w = Q - a
+        x = w @ o; y = w @ toward
+        phi = np.arctan2(y, x)
+        best.append(phi - phi.min())                  # 0 (to rounding) on the supporting plane
+    return best
+
+
 def rulings(part):
     """The sheet's rulings: ``(A (nA, 3), B (nB, 3), seq [(ia, ib)], fold ruling indices)``.
 
-    ``seq`` walks once round the sheet from the seam back to it: each step
-    moves along the bottom or along the top by one point."""
+    ``seq`` walks once round the sheet from the seam back to it: each step moves along
+    the bottom or along the top by one point. Each step's triangle lies in a plane that
+    touches the sheet all along it, so the sheet is developable."""
     n = int(part.get("segments", 48))
     A2 = outline(part["bottom"], n)
-    B2 = outline(part["top"], n) + np.asarray(part.get("offset", (0, 0)), float)
+    B2 = outline(part["top"], n)
     if not is_convex(A2) or not is_convex(B2):
         raise ValueError("sections must be convex")
-    # seam: the middle of a bottom edge, as a point of its own
     k = int(part.get("seam", 0))
     if part["bottom"].get("shape", "rect") in ("rect", "polygon"):
         k %= len(A2)
@@ -107,33 +137,50 @@ def rulings(part):
     mid = (A2[k] + A2[(k + 1) % len(A2)]) / 2
     A2 = np.vstack([A2[: k + 1], [mid], A2[k + 1:]])
     A2 = np.roll(A2, -(k + 1), axis=0)                   # start at the seam point
-    thA = _edge_angles(A2)
-    th0 = thA[0]
-    relA = (thA - th0) % TWO_PI
-    relA[-1] = relA[-1] if relA[-1] > 1e-9 else TWO_PI   # the edge back into the seam point
-    thB = _edge_angles(B2)
-    relB = (thB - th0) % TWO_PI
-    jb = int(np.argmin(relB))                             # first top edge at or after th0
-    B2 = np.roll(B2, -jb, axis=0); relB = np.roll(relB, -jb)
-    nA, nB = len(A2), len(B2)
-    i = j = 0
-    seq = [(0, 0)]
-    while i < nA or j < nB:
-        if j >= nB or (i < nA and relA[i] <= relB[j] + 1e-12):
-            i += 1
-        else:
-            j += 1
-        seq.append((i % nA, j % nB))
     O = np.asarray(part.get("origin", (0, 0, 0)), float)
-    h = float(part["height"])
-    A = np.c_[A2, np.zeros(nA)] + O
-    B = np.c_[B2, np.full(nB, h)] + O
+    A = np.c_[A2, np.zeros(len(A2))] + O
+    c, u, v, nB = top_frame(part)
+    B = c + B2[:, :1] * u + B2[:, 1:2] * v
+    nA = np.array([0.0, 0.0, 1.0])
+    if np.min((B - O) @ nA) <= 1e-9:
+        raise ValueError("the top section must stay above the bottom one")
+    sa = _supports(A, nA, B, nA)                         # for each bottom edge: a top point
+    sb = _supports(B, nB, A, -nB)                        # for each top edge: a bottom point
+    mA, mB = len(A), len(B)
+    tol = 1e-9
+    j0 = int(np.argmin(sa[0]))
+    # several top points on the first edge's plane (parallel edges): start at the last one
+    while sa[0][(j0 - 1) % mB] < tol and (j0 - 1) % mB != j0 and sa[0][(j0 - 1) % mB] <= sa[0][j0] + tol:
+        j0 = (j0 - 1) % mB
+        if j0 == int(np.argmin(sa[0])):
+            break
+    seq = [(0, j0)]
+    i = 0; j = j0
+    for _step in range(mA + mB + 2):
+        if i == mA and j == j0 + mB:
+            break
+        okA = i < mA and sa[i % mA][j % mB] < tol
+        okB = j < j0 + mB and sb[j % mB][i % mA] < tol
+        if okA:
+            i += 1
+        elif okB:
+            j += 1
+        else:
+            raise ValueError("no developable sheet between these sections")
+        seq.append((i % mA, j % mB))
+    else:
+        raise ValueError("no developable sheet between these sections")
+    if not (i == mA and j == j0 + mB):
+        raise ValueError("no developable sheet between these sections")
+    # re-index B so the walk starts at 0 (as before)
+    B = np.roll(B, -j0, axis=0)
+    seq = [(a_, (b_ - j0) % mB) for a_, b_ in seq]
     folds = []
-    for s in range(1, len(seq) - 1):
-        moved_a = seq[s][0] != seq[s - 1][0]
-        moves_a = seq[s + 1][0] != seq[s][0]
+    for s_ in range(1, len(seq) - 1):
+        moved_a = seq[s_][0] != seq[s_ - 1][0]
+        moves_a = seq[s_ + 1][0] != seq[s_][0]
         if moved_a != moves_a:                            # a flat face meets a cone
-            folds.append(s)
+            folds.append(s_)
     return A, B, seq, folds
 
 
@@ -213,7 +260,7 @@ def mid_surface(part):
     P = np.vstack([A, B])
     tris = triangles(A, B, seq)
     O = np.asarray(part.get("origin", (0, 0, 0)), float)
-    axis_b = O; axis_t = O + np.array([*part.get("offset", (0, 0)), part["height"]])
+    axis_b = O; axis_t = top_frame(part)[0]
     nrm = np.zeros_like(P); out = []
     for tri in tris:
         a, b, c = (P[i] for i in tri)

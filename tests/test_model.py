@@ -115,3 +115,89 @@ def test_plate_on_a_tilted_face():
     bad, vol = manifold_and_volume(V, F)
     assert bad == 0 and vol > 0
     assert V[:, 0].max() > 1.0 + 0.03                     # folded along +x (the face's normal)
+
+
+def _box(t=0.002):
+    p = M.rectangle(0.3, 0.2, t=t)
+    ids = []
+    for e in range(4):
+        p, f = M.add_flange(p, 0, e, math.pi / 2, 0.05)
+        ids.append(f)
+    return p, ids
+
+
+def test_open_box_does_not_collide():
+    p, _ = _box()
+    assert M.collisions(p) == []
+    assert [k for k, _a, _b in M.corners(p)] == [0, 1, 2, 3]
+
+
+def test_corner_joints_close_the_corners():
+    p, ids = _box()
+    q = p
+    for k, _a, _b in M.corners(p):
+        assert M.can_join(q, 0, k) == (True, None)
+        q = M.set_joint(q, 0, k, "a_over_b")
+    bad, vol = manifold_and_volume(*M.solid(q))
+    assert bad == 0 and M.collisions(q) == []
+    t, r, g = q["t"], q["r"], q["corner_gap"] if "corner_gap" in q else 0.0005
+    f = M.flange_by_id(q, ids[0])
+    assert f["eb"] == pytest.approx(r + t)
+    assert M.flange_by_id(q, ids[1])["ea"] == pytest.approx(r - 0.0005)
+    # a corner closed too far is a collision
+    f = M.flange_by_id(q, ids[1]); f["ea"] = r + t
+    assert (ids[0], ids[1]) in M.collisions(q)
+    # back to open
+    o = M.set_joint(q, 0, 1, "open")
+    assert M.flange_by_id(o, ids[0])["eb"] == 0 and M.joint_of(o, 0, 1) == "open"
+
+
+def test_joint_refused_off_square():
+    p = M.rectangle(0.3, 0.2)
+    p, a = M.add_flange(p, 0, 0, math.pi / 2, 0.05)
+    p, b = M.add_flange(p, 0, 1, math.radians(60), 0.05)
+    assert M.can_join(p, 0, 1) == (False, "corner_90")
+    assert M.can_join(p, 0, 2)[0] is False
+
+
+def test_narrower_flange_gets_reliefs():
+    p, f = M.add_flange(M.rectangle(0.3, 0.2), 0, 0, math.pi / 2, 0.05)
+    q = M.set_side(M.set_side(p, f, "a", -0.02), f, "b", -0.03)
+    assert M.flange_width(q, f) == pytest.approx(0.25)
+    bad, vol = manifold_and_volume(*M.solid(q))
+    assert bad == 0
+    pts, loops, _ = M.flat_pieces(q)
+    assert len(loops[0]) == 4 + 2 + 6                        # two notches of 3 points + bend ends
+    wr, dr = M.relief_size(q)
+    area = M.flat_report(q)["area"]
+    nore = dict(q); nore["relief"] = False
+    assert M.flat_report(nore)["area"] - area == pytest.approx(2 * wr * dr)
+    bad, _v = manifold_and_volume(*M.flat_solid(q))
+    assert bad == 0
+
+
+def test_flange_extension_beyond_its_bend():
+    p, f = M.add_flange(M.rectangle(0.3, 0.2), 0, 0, math.pi / 2, 0.05)
+    q = M.set_side(p, f, "b", 0.004)
+    bad, vol = manifold_and_volume(*M.solid(q))
+    assert bad == 0
+    assert vol == pytest.approx(manifold_and_volume(*M.solid(p))[1] + 0.004 * 0.05 * q["t"])
+
+
+def test_collision_of_a_return_into_the_base():
+    c = M.rectangle(0.1, 0.1)
+    c, a = M.add_flange(c, 0, 0, math.pi / 2, 0.05)
+    c, b = M.add_flange(c, a, 2, math.pi / 2, 0.06)
+    c, d = M.add_flange(c, b, 2, math.pi / 2, 0.1)
+    assert (0, d) in M.collisions(c)
+    assert M.checks(c)[-1][0] == "collision"
+    assert M.collisions(M.set_flange(c, d, length=0.03)) == []
+
+
+def test_scale_keeps_sheet():
+    p, ids = _box()
+    q = M.scale(p, 1.5)
+    assert q["t"] == p["t"] and q["r"] == p["r"]
+    assert M.edge_length(q, 0, 0) == pytest.approx(0.45)
+    assert M.flange_by_id(q, ids[0])["length"] == pytest.approx(0.075)
+    assert manifold_and_volume(*M.solid(q))[0] == 0

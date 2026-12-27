@@ -13,17 +13,24 @@ Pièces de tôle pliée et lissages de tôle développables, avec leur développ
 - flèches bleues : plier un nouveau bord à 90° vers le côté tiré, sa longueur suit la souris ;
 - arc orange sur un pli : angle de pliage (crans tous les 15°) ;
 - après un glisser, taper un nombre : le geste est refait avec exactement cette valeur (une seule annulation) ;
+- flèche jaune sur le côté d'un bord : le rétrécir (dégagements de pli automatiques) ou le prolonger au-delà de son pli ;
+- carré violet dans un angle entre deux bords à 90° : clic pour fermer l'angle (un bord recouvre l'autre, avec le jeu d'angle), clic encore pour l'autre sens, puis ouvert ;
+- carré vert : échelle de la pièce (épaisseur, rayon et angles gardés ; tape ×1,5 ou une longueur) ;
 - Suppr sur un arc : enlever ce bord et ce qui y est accroché.
+
+Collisions : deux panneaux dont la matière se chevauche sont signalés pendant le geste et dans le panneau.
 
 Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur par défaut, angle 1°–179°, rayon intérieur mini selon la matière) ; la poignée passe en orange et dit pourquoi. Ce sont des valeurs de départ à régler selon ta presse et tes outils.
 
-**Lissage tôle** : entre deux sections convexes sur des plans parallèles (rectangle, cercle, ellipse, polygone, décalage X / Y). Chaque génératrice relie deux points où les sections ont des tangentes parallèles : la tôle est développable (faces planes et cônes), le développé est exact (étirement 0 %).
+**Lissage tôle** : entre deux sections convexes (rectangle, cercle, ellipse, polygone, décalage X / Y), le haut éventuellement incliné. Chaque génératrice relie deux points où les sections ont des tangentes parallèles : la tôle est développable (faces planes et cônes), le développé est exact (étirement 0 %).
 
 **Déplier / Replier** : la pièce s'affiche à plat dans le plan de sa base, lignes de pli en orange. Développé sur la fibre neutre (facteur K), cotes hors tout, surface, masse.
 
+**Export DXF du développé** (R12) : calques OUTLINE (contour), BEND (axes de pli), BEND_LIMIT (début / fin de pli), RULING (génératrices d'un lissage), TEXT (angle, sens, rayon de chaque pli), dans l'unité du document (`$INSUNITS`).
+
 Unités : celles du document (mm, cm, m, in, ft). Langues : français, anglais, espagnol.
 
-Limites de la 0.1 : les bords occupent toute la longueur de leur côté (angle ouvert de (r + t) × (r + t) entre deux bords voisins, pas encore de jonction d'angle ni de dégagement) ; pas de contrôle de collision entre bords ; lissage seulement entre plans parallèles ; pas d'export du développé ; la tôle s'exporte en STEP comme un maillage (les faces exactes arrivent avec l'extension STEP).
+Limites de la 0.2 : jonctions d'angle seulement entre deux bords à 90° pliés du même côté sur un angle droit ; collisions vérifiées entre panneaux, pas dans les plis ; la tôle s'exporte en STEP comme un maillage (faces exactes : prochaine étape, dans l'extension STEP).
 
 Demande IngeTrazo 0.6.6 ou plus récent.
 
@@ -38,17 +45,24 @@ Folded sheet-metal parts and developable sheet lofts, with their exact flat patt
 - blue arrows: fold a new 90° flange towards the side dragged, its length following the mouse;
 - orange arc on a bend: the bend angle (snaps every 15°);
 - after a drag, type a number: the gesture is redone with exactly that value (one undo step);
+- yellow arrow on a flange's side: narrow it (bend reliefs are cut) or extend it past its bend;
+- purple square in a corner between two 90° flanges: click to close the corner (one flange covers the other, with the corner gap), click again for the other way, then open;
+- green square: scale the part (thickness, radius and angles kept; type ×1.5 or a length);
 - Delete over an arc: remove that flange and what hangs on it.
+
+Collisions: two panels whose material overlaps are flagged during the gesture and in the panel.
 
 Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thickness by default, angle 1°–179°, minimum inner radius per material); the handle turns orange and says why. These are starting values to set to your press brake and tools.
 
-**Sheet loft**: between two convex sections on parallel planes (rectangle, circle, ellipse, polygon, X / Y offset). Each ruling joins two points where the sections have parallel tangents, so the sheet is developable (flat faces and cones) and its flat pattern exact (0 % stretch).
+**Sheet loft**: between two convex sections (rectangle, circle, ellipse, polygon, X / Y offset), the top one optionally tilted. Each ruling joins two points where the sections have parallel tangents, so the sheet is developable (flat faces and cones) and its flat pattern exact (0 % stretch).
 
 **Unfold / Refold**: the part is shown flat in its base plane, bend lines in orange. Flat pattern on the neutral fibre (K-factor), overall size, area, mass.
 
+**Flat pattern DXF export** (R12): layers OUTLINE, BEND (bend centre lines), BEND_LIMIT, RULING (a loft's rulings), TEXT (angle, direction, radius of each bend), in the document's unit (`$INSUNITS`).
+
 Units: the document's (mm, cm, m, in, ft). Languages: English, French, Spanish.
 
-Limits of 0.1: flanges run the whole length of their edge (an open (r + t) × (r + t) corner between neighbours, no corner joint or relief yet); no collision check between flanges; lofts between parallel planes only; no flat-pattern export; the sheet exports to STEP as a mesh (exact faces will come with the STEP extension).
+Limits of 0.2: corner joints only between two 90° flanges folded the same way on a square corner; collisions checked between panels, not inside bends; the sheet exports to STEP as a mesh (exact faces: next step, in the STEP extension).
 
 Needs IngeTrazo 0.6.6 or newer.
 

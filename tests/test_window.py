@@ -145,3 +145,63 @@ def test_loft_in_window(win):
     assert "0.00 %" in panel.info.text() or "0,00 %" in panel.info.text()
     panel.set_flat(True); _pump(app, 0.1)
     assert ui.part_of(g)["flat"]
+
+
+def _click(app, tool, vp, h):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    a, b, _f = tool._screen(h)
+    pos = b if b is not None else a
+    for t, btns in ((QEvent.MouseMove, Qt.NoButton), (QEvent.MouseButtonPress, Qt.LeftButton),
+                    (QEvent.MouseButtonRelease, Qt.NoButton)):
+        e = QMouseEvent(t, QPointF(*pos), vp.mapToGlobal(QPointF(*pos)), Qt.LeftButton, btns, Qt.NoModifier)
+        QApplication.sendEvent(vp, e); _pump(app, 0.02)
+
+
+def test_box_sides_corners_scale_and_dxf(win, tmp_path):
+    app, w = win
+    import core.units as U
+    sm = _ext(); ui = sm.ui
+    panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    U.apply_units(vp.scene, {"length": "mm", "precision": 1}); panel.refresh_units()
+    vp.scene.selection.clear()
+    panel.create_plate(); _pump(app, 0.2)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    g = tool.group()
+    for e in range(4):
+        h = _h(tool, "fold", 0, e, 1.0); _drag(app, tool, vp, h, h["o"] + h["dir"] * 0.04)
+        _type(app, tool, vp, "40")
+    part = ui.part_of(g)
+    assert len(part["flanges"]) == 4 and not ui.M.collisions(part)
+    # close one corner by clicking its square (open -> a over b)
+    h = _h(tool, "corner")
+    _click(app, tool, vp, h)
+    assert ui.M.joint_of(ui.part_of(g), 0, h["vertex"]) == "a_over_b"
+    # narrow a flange from its side, then type the exact offset
+    fid = ui.part_of(g)["flanges"][0]["id"]
+    h = _h(tool, "side", pid=fid, edge=1); _drag(app, tool, vp, h, h["o"] - h["dir"] * 0.02)
+    _type(app, tool, vp, "-25")
+    assert ui.M.side_offset(ui.part_of(g), fid, "a") == pytest.approx(-0.025)
+    # scale by typing a factor
+    h = _h(tool, "scale"); _drag(app, tool, vp, h, h["o"] + h["dir"] * 0.05)
+    _type(app, tool, vp, "1.5")
+    assert ui.M.edge_length(ui.part_of(g), 0, 0) == pytest.approx(0.45)
+    assert ui.part_of(g)["t"] == pytest.approx(0.002)
+    path = panel.export_dxf(str(tmp_path / "flat.dxf"))
+    text = open(path, encoding="utf-8").read()
+    assert "$INSUNITS\n70\n4" in text and "OUTLINE" in text and "BEND" in text
+
+
+def test_tilted_loft_in_window(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.selection.clear()
+    panel.tx.setValue(20.0); panel.ty.setValue(-10.0)
+    panel.create_loft(); _pump(app, 0.2)
+    part = ui.part_of(tool.group())
+    assert part["tilt"] == [20.0, -10.0] and ui.LO.stretch(part) < 1e-9
+    panel.tx.setValue(85.0)
+    panel.update_loft()
+    assert ui.part_of(tool.group())["tilt"] == [20.0, -10.0]         # refused, unchanged
+    panel.tx.setValue(0.0); panel.ty.setValue(0.0)

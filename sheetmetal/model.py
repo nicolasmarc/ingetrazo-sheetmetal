@@ -77,7 +77,7 @@ def _signed_area(pts) -> float:
 # --------------------------------------------------------------------------- panels
 class Panel:
     """One planar panel: its 2D polygon and where it sits (3D frame and flat frame)."""
-    __slots__ = ("id", "poly", "O", "X", "Y", "N", "fO", "fX", "fY", "flange")
+    __slots__ = ("id", "poly", "O", "X", "Y", "N", "fO", "fX", "fY", "flange", "attach")
 
     def world(self, p):
         return self.O + p[0] * self.X + p[1] * self.Y
@@ -125,7 +125,9 @@ def flange_geometry(part, parent, f):
     pan = Panel()
     pan.id = f["id"]; pan.flange = f
     w = float(np.linalg.norm(b1 - a1)); L = float(f["length"])
-    pan.poly = [[0.0, 0.0], [w, 0.0], [w, L], [0.0, L]]
+    eb = float(f.get("eb", 0.0)); ea = float(f.get("ea", 0.0))
+    pan.poly = [[-eb, 0.0], [w + ea, 0.0], [w + ea, L], [-eb, L]]
+    pan.attach = (np.array([0.0, 0.0]), np.array([w, 0.0]))
     Eb = parent.world(b1)
     pan.O = Eb + d3 * Rm * math.sin(phi) + s * n3 * Rm * (1 - math.cos(phi))
     pan.X = -e3
@@ -144,7 +146,7 @@ def panels(part):
     """``(panels by id, bends by flange id)``, walking the flange tree from the base."""
     b = part["base"]
     base = Panel()
-    base.id = 0; base.flange = None
+    base.id = 0; base.flange = None; base.attach = None
     base.poly = [list(p) for p in b["poly"]]
     base.O = np.asarray(b["origin"], float)
     base.X = np.asarray(b["u"], float); base.Y = np.asarray(b["v"], float)
@@ -229,6 +231,107 @@ def move_base_edge(part, edge, delta) -> dict:
     return p
 
 
+def side_offset(part, fid, end) -> float:
+    """How far flange ``fid``'s side at ``end`` ("a" or "b") reaches past its bend end
+    (> 0: extension beyond the edge; < 0: the flange stops short of it)."""
+    f = flange_by_id(part, fid)
+    return float(f.get("e" + end, 0.0)) - float(f.get("i" + end, 0.0))
+
+
+def set_side(part, fid, end, offset) -> dict:
+    """Move a flange's side: a negative offset narrows the flange (and its bend), a positive
+    one extends the straight part past the bend end (for a corner joint)."""
+    p = copy.deepcopy(part)
+    f = flange_by_id(p, fid)
+    f["e" + end] = max(float(offset), 0.0)
+    f["i" + end] = max(-float(offset), 0.0)
+    return p
+
+
+def flange_width(part, fid) -> float:
+    f = flange_by_id(part, fid)
+    pans, _ = panels(part)
+    a, b = pans[f["parent"]].edge(f["edge"])
+    return float(np.linalg.norm(b - a)) - float(f.get("ia", 0.0)) - float(f.get("ib", 0.0))
+
+
+JOINTS = ("open", "a_over_b", "b_over_a")
+
+
+def corners(part, pid=0):
+    """Corners of panel ``pid`` where two flanges meet: ``[(vertex, fid_in, fid_out)]``.
+    ``fid_in`` hangs on the edge ending at the vertex, ``fid_out`` on the one leaving it."""
+    pans, _ = panels(part)
+    n = len(pans[pid].poly)
+    by_edge = {f["edge"]: f for f in children(part, pid)}
+    out = []
+    for k in range(n):
+        fin = by_edge.get((k - 1) % n); fout = by_edge.get(k)
+        if fin is not None and fout is not None:
+            out.append((k, fin["id"], fout["id"]))
+    return out
+
+
+def joint_of(part, pid, vertex) -> str:
+    return part.get("joints", {}).get(f"{pid}:{vertex}", "open")
+
+
+def can_join(part, pid, vertex):
+    """``(True, None)`` when a corner joint can close this corner, else ``(False, reason)``."""
+    pans, _ = panels(part)
+    pan = pans[pid]
+    n = len(pan.poly)
+    a, b = pan.edge((vertex - 1) % n); c, d = pan.edge(vertex)
+    e1 = (b - a) / np.linalg.norm(b - a); e2 = (d - c) / np.linalg.norm(d - c)
+    if abs(float(np.dot(e1, e2))) > 1e-6 or (e1[0] * e2[1] - e1[1] * e2[0]) < 0:
+        return False, "corner_square"
+    for k, fin, fout in corners(part, pid):
+        if k == vertex:
+            f1, f2 = flange_by_id(part, fin), flange_by_id(part, fout)
+            if (abs(abs(f1["angle"]) - math.pi / 2) > 1e-6 or abs(abs(f2["angle"]) - math.pi / 2) > 1e-6
+                    or (f1["angle"] > 0) != (f2["angle"] > 0)):
+                return False, "corner_90"
+            return True, None
+    return False, "corner_none"
+
+
+def set_joint(part, pid, vertex, kind) -> dict:
+    """Close (or open) the corner at ``vertex`` of panel ``pid``.
+
+    ``a_over_b``: the flange coming in covers the end of the one going out (it reaches its
+    outer face, r + t past the corner; the other stops the corner gap short of its inner
+    face, r − gap past the corner); ``b_over_a`` the other way round; ``open`` neither."""
+    p = copy.deepcopy(part)
+    t = float(p["t"]); r = float(p["r"]); g = float(p.get("corner_gap", rules.CORNER_GAP))
+    for k, fin, fout in corners(p, pid):
+        if k != vertex:
+            continue
+        f1, f2 = flange_by_id(p, fin), flange_by_id(p, fout)
+        f1["ib"] = f2["ia"] = 0.0
+        if kind == "a_over_b":
+            f1["eb"], f2["ea"] = r + t, max(r - g, 0.0)
+        elif kind == "b_over_a":
+            f1["eb"], f2["ea"] = max(r - g, 0.0), r + t
+        else:
+            f1["eb"] = f2["ea"] = 0.0
+        p.setdefault("joints", {})[f"{pid}:{vertex}"] = kind
+    return p
+
+
+def scale(part, factor) -> dict:
+    """The part scaled about its base's centre: outline and flange lengths change,
+    thickness, bend radius and angles stay (they are the sheet's, not the size's)."""
+    p = copy.deepcopy(part)
+    poly = np.asarray(p["base"]["poly"], float)
+    c = poly.mean(0)
+    p["base"]["poly"] = (c + (poly - c) * factor).tolist()
+    for f in p["flanges"]:
+        f["length"] = float(f["length"]) * factor
+        for k in ("ia", "ib"):
+            f[k] = float(f.get(k, 0.0)) * factor
+    return p
+
+
 def edge_length(part, pid, edge) -> float:
     pans, _ = panels(part)
     a, b = pans[pid].edge(edge)
@@ -264,23 +367,47 @@ class _Verts:
         return i
 
 
+def relief_size(part):
+    """Bend relief notch: ``(width along the edge, depth into the panel)``."""
+    t = float(part["t"]); r = float(part["r"])
+    return float(part.get("relief_w", t)), float(part.get("relief_d", r + t))
+
+
 def _panel_loop(part, pan, bends, world=True):
-    """The panel's outline as points, with the bend starts (a1, b1) inserted."""
+    """The panel's outline as points: the bend starts (a1, b1) inserted, bend reliefs cut
+    where a flange stops short of its edge's end, and the panel's own bend attachment."""
     loop = []
     n = len(pan.poly)
     starts = {}
     for f in children(part, pan.id):
         bd = bends[f["id"]]
         starts[f["edge"]] = (bd["a1"], bd["b1"])
+    wr, dr = relief_size(part)
+    use_relief = bool(part.get("relief", True))
     for i in range(n):
         a, b = pan.edge(i)
         pts = [a]
+        if i == 0 and pan.attach is not None:
+            for q in pan.attach:
+                if np.linalg.norm(q - a) > 1e-9 and np.linalg.norm(q - b) > 1e-9:
+                    pts.append(q)
         if i in starts:
             a1, b1 = starts[i]
+            e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
             if np.linalg.norm(a1 - a) > 1e-9:
+                if use_relief:
+                    p1 = a1 - e2 * min(wr, float(np.dot(a1 - a, e2)))
+                    if np.linalg.norm(p1 - a) > 1e-9:
+                        pts.append(p1)
+                    pts += [p1 - o2 * dr, a1 - o2 * dr]
                 pts.append(a1)
             if np.linalg.norm(b - b1) > 1e-9:
                 pts.append(b1)
+                if use_relief:
+                    q1 = b1 + e2 * min(wr, float(np.dot(b - b1, e2)))
+                    pts += [b1 - o2 * dr, q1 - o2 * dr]
+                    if np.linalg.norm(q1 - b) > 1e-9:
+                        pts.append(q1)
         for q in pts:
             loop.append(pan.world(q) if world else pan.flat(q))
     return loop
@@ -419,6 +546,67 @@ def flat_report(part) -> dict:
     return {"size": size, "area": area, "mass": mass, "bends": len(part["flanges"])}
 
 
+def _prism(pan, t, shrink=1e-6):
+    """A panel as a convex prism: its corner points (both skins), face and side normals,
+    edge directions. None for a concave panel (skipped by the collision check)."""
+    poly = [np.asarray(q, float) for q in pan.poly]
+    n = len(poly)
+    for i in range(n):
+        a, b, c = poly[i], poly[(i + 1) % n], poly[(i + 2) % n]
+        if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-12:
+            return None
+    cen = sum(poly) / n
+    poly = [cen + (q - cen) * (1 - 1e-6) for q in poly]          # touching is not hitting
+    h = t / 2 - shrink
+    pts = [pan.world(q) + pan.N * s for q in poly for s in (h, -h)]
+    axes = [pan.N]; dirs = [pan.N]
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        e2 = (b - a) / max(np.linalg.norm(b - a), 1e-18)
+        e3 = e2[0] * pan.X + e2[1] * pan.Y
+        dirs.append(e3)
+        axes.append(np.cross(e3, pan.N))
+    return np.array(pts), axes, dirs
+
+
+def _overlap(P, Q):
+    """Separating-axis test of two convex prisms: True when they intersect."""
+    (pa, axa, da), (pb, axb, db) = P, Q
+    axes = list(axa) + list(axb)
+    for u in da:
+        for v in db:
+            c = np.cross(u, v)
+            if np.linalg.norm(c) > 1e-9:
+                axes.append(c / np.linalg.norm(c))
+    for ax in axes:
+        x = pa @ ax; y = pb @ ax
+        if x.max() < y.min() - 1e-12 or y.max() < x.min() - 1e-12:
+            return False
+    return True
+
+
+def collisions(part) -> list:
+    """Pairs of panels whose material overlaps: ``[(id, id)]`` (base = 0). Panels meeting
+    through their own bend are not compared; bends themselves are not checked."""
+    if part.get("kind") != "folded":
+        return []
+    pans, _ = panels(part)
+    t = float(part["t"])
+    prisms = {pid: _prism(pan, t) for pid, pan in pans.items()}
+    parent = {f["id"]: f["parent"] for f in part["flanges"]}
+    out = []
+    ids = sorted(pans)
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            if parent.get(b) == a or parent.get(a) == b:
+                continue
+            if prisms[a] is None or prisms[b] is None:
+                continue
+            if _overlap(prisms[a], prisms[b]):
+                out.append((a, b))
+    return out
+
+
 def checks(part) -> list:
     """Problems against the sheet-metal rules: ``[(code, fid or None, value)]``."""
     out = []
@@ -430,4 +618,6 @@ def checks(part) -> list:
         _a, why = rules.clamp_angle(float(f["angle"]))
         if why:
             out.append((why[0], f["id"], why[1]))
+    for a, b in collisions(part):
+        out.append(("collision", None, (a, b)))
     return out

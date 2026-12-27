@@ -82,11 +82,13 @@ FR = {
     "Shortest flange": "Bord mini",
     "Starting values: set them to your press brake and tools.":
         "Valeurs de départ : règle-les selon ta presse plieuse et tes outils.",
-    "Yellow arrow: pull or push an edge. Blue arrows: fold a flange. Orange arc: bend angle. "
-    "After a drag, type a value. Delete over an arc: remove that flange.":
-        "Flèche jaune : tirer ou pousser un côté. Flèches bleues : plier un bord. "
-        "Arc orange : angle de pliage. Après un glisser, tape une valeur. "
-        "Suppr sur un arc : enlever ce bord.",
+    "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
+    "a flange. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
+        "Flèche jaune : tirer ou pousser un côté (sur le côté d'un bord : plus étroit ou plus long). "
+        "Flèches bleues : plier un bord. Arc orange : angle de pliage. Carré vert : échelle. Carré "
+        "violet dans un angle : clic pour le fermer (dans un sens, dans l'autre, ouvert). Après un "
+        "glisser, tape une valeur. Suppr sur un arc : enlever ce bord.",
     "Sheet {t}": "Tôle {t}",
     "Both sections must be convex.": "Les deux sections doivent être convexes.",
     "Sheet loft {t}": "Lissage tôle {t}",
@@ -110,6 +112,20 @@ FR = {
     "Circle": "Cercle",
     "Ellipse": "Ellipse",
     "Polygon": "Polygone",
+    "Bend reliefs where a flange stops short": "Dégagements de pli quand un bord s'arrête avant le coin",
+    "Collision between panels {a} and {b}": "Collision entre les panneaux {a} et {b}",
+    "Corner gap": "Jeu d'angle",
+    "Corner joint: a flange on each edge first": "Jonction d'angle : d'abord un bord sur chaque côté",
+    "Corner joint: square corners only": "Jonction d'angle : seulement aux angles droits",
+    "Corner joint: two 90° flanges folded the same way": "Jonction d'angle : deux bords à 90° pliés du même côté",
+    "DOWN": "BAS",
+    "Export the flat pattern (DXF)…": "Exporter le développé (DXF)…",
+    "Narrowest flange: {v}": "Bord le plus étroit : {v}",
+    "No developable sheet between these sections (top tilted too far?).":
+        "Pas de tôle développable entre ces sections (haut trop incliné ?).",
+    "Saved: {p}": "Enregistré : {p}",
+    "Top tilt X / Y": "Inclinaison du haut X / Y",
+    "UP": "HAUT",
 }
 
 ES = {
@@ -151,11 +167,13 @@ ES = {
     "Shortest flange": "Pestaña mínima",
     "Starting values: set them to your press brake and tools.":
         "Valores iniciales: ajústalos a tu plegadora y tus herramientas.",
-    "Yellow arrow: pull or push an edge. Blue arrows: fold a flange. Orange arc: bend angle. "
-    "After a drag, type a value. Delete over an arc: remove that flange.":
-        "Flecha amarilla: tirar o empujar un lado. Flechas azules: doblar una pestaña. "
-        "Arco naranja: ángulo de doblez. Tras arrastrar, escribe un valor. "
-        "Supr sobre un arco: quitar esa pestaña.",
+    "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
+    "a flange. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
+        "Flecha amarilla: tirar o empujar un lado (en el lado de una pestaña: más estrecha o más "
+        "larga). Flechas azules: doblar una pestaña. Arco naranja: ángulo de doblez. Cuadrado verde: "
+        "escala. Cuadrado violeta en una esquina: clic para cerrarla (en un sentido, en el otro, "
+        "abierta). Tras arrastrar, escribe un valor. Supr sobre un arco: quitar esa pestaña.",
     "Sheet {t}": "Chapa {t}",
     "Both sections must be convex.": "Las dos secciones deben ser convexas.",
     "Sheet loft {t}": "Transición de chapa {t}",
@@ -179,6 +197,20 @@ ES = {
     "Circle": "Círculo",
     "Ellipse": "Elipse",
     "Polygon": "Polígono",
+    "Bend reliefs where a flange stops short": "Alivios de doblez cuando una pestaña termina antes de la esquina",
+    "Collision between panels {a} and {b}": "Colisión entre los paneles {a} y {b}",
+    "Corner gap": "Holgura de esquina",
+    "Corner joint: a flange on each edge first": "Unión de esquina: primero una pestaña en cada lado",
+    "Corner joint: square corners only": "Unión de esquina: solo en esquinas rectas",
+    "Corner joint: two 90° flanges folded the same way": "Unión de esquina: dos pestañas a 90° dobladas hacia el mismo lado",
+    "DOWN": "ABAJO",
+    "Export the flat pattern (DXF)…": "Exportar el desarrollo (DXF)…",
+    "Narrowest flange: {v}": "Pestaña más estrecha: {v}",
+    "No developable sheet between these sections (top tilted too far?).":
+        "No hay chapa desarrollable entre estas secciones (¿arriba demasiado inclinada?).",
+    "Saved: {p}": "Guardado: {p}",
+    "Top tilt X / Y": "Inclinación de arriba X / Y",
+    "UP": "ARRIBA",
 }
 
 TABLES = {"fr": FR, "es": ES}

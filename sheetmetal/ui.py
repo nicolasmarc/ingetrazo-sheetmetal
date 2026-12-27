@@ -260,9 +260,14 @@ class Tool:
         for pid, pan in pans.items():
             free = M.free_edges(part, pid)
             for i in free:
-                if pid != 0 and i != 2:
-                    continue                                 # flange sides: later
                 a, b = pan.edge(i)
+                if pid != 0 and i in (1, 3):                 # a flange's side: narrower / longer
+                    mid = pan.world((a + b) / 2)
+                    e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
+                    d = o2[0] * pan.X + o2[1] * pan.Y
+                    out.append({"kind": "side", "pid": pid, "edge": i, "end": "a" if i == 1 else "b",
+                                "o": self.world(g, mid), "dir": self.world_dir(g, d), "color": "#e0b000"})
+                    continue
                 mid = pan.world((a + b) / 2)
                 e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
                 d = o2[0] * pan.X + o2[1] * pan.Y
@@ -272,6 +277,18 @@ class Tool:
                             "color": "#2f7de1"})
                 out.append({"kind": "fold", "pid": pid, "edge": i, "o": M0, "dir": -Nn, "sign": -1.0,
                             "color": "#2f7de1"})
+        base = pans[0]
+        for k, _fin, _fout in M.corners(part, 0):
+            q = np.asarray(base.poly[k], float)
+            out.append({"kind": "corner", "pid": 0, "vertex": k,
+                        "o": self.world(g, base.world(q) + base.N * float(part["t"])),
+                        "color": "#8e44ad"})
+        poly = np.asarray(base.poly, float); cen = poly.mean(0)
+        far = int(np.argmax(np.linalg.norm(poly - cen, axis=1)))
+        dir2 = poly[far] - cen; dist = float(np.linalg.norm(dir2))
+        d3 = (dir2[0] * base.X + dir2[1] * base.Y) / max(dist, 1e-12)
+        out.append({"kind": "scale", "pid": 0, "o": self.world(g, base.world(poly[far])),
+                    "dir": self.world_dir(g, d3), "dist": dist, "color": "#2b8a3e"})
         for fid, bd in bends.items():
             par = pans[bd["parent"]]
             midE = par.world((bd["a1"] + bd["b1"]) / 2)
@@ -286,7 +303,7 @@ class Tool:
 
     def _screen(self, h):
         """Screen geometry of a handle: ``(base, tip)`` pixels (arrows) or ``centre`` (arcs)."""
-        if h["kind"] == "angle":
+        if h["kind"] in ("angle", "corner"):
             p, f = self.px([h["o"]])
             return p[0], None, bool(f[0])
         L = self.ARROW_PX * self.world_per_px(h["o"])
@@ -358,6 +375,10 @@ class Tool:
         if s is None:
             return None
         part = dr["part"]
+        if h["kind"] == "scale":
+            return max((h["dist"] + s - dr["grab"]) / max(h["dist"], 1e-12), 1e-3)
+        if h["kind"] == "side":
+            return M.side_offset(part, h["pid"], h["end"]) + s - dr["grab"]
         if h["kind"] == "fold":
             return s - (float(part["r"]) + float(part["t"]) / 2.0)
         if h["pid"] != 0:
@@ -383,6 +404,27 @@ class Tool:
             L, why = rules.clamp_length(part, value)
             p, _fid = M.add_flange(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L)
             return p, L, why
+        if h["kind"] == "side":
+            lo = rules.min_flange(part)
+            f = M.flange_by_id(part, h["pid"])
+            other = "b" if h["end"] == "a" else "a"
+            pans, _ = M.panels(part)
+            a, b = pans[f["parent"]].edge(f["edge"])
+            edge = float(np.linalg.norm(b - a))
+            room = edge - max(-M.side_offset(part, h["pid"], other), 0.0) - lo
+            off = value
+            if -off > room:
+                off, why = -room, ("width_min", lo)
+            return M.set_side(part, h["pid"], h["end"], off), off, why
+        if h["kind"] == "scale":
+            lo = rules.min_flange(part)
+            lens = [M.edge_length(part, 0, i) for i in range(len(part["base"]["poly"]))]
+            lens += [float(f["length"]) for f in part["flanges"]]
+            fmin = lo / max(min(lens), 1e-12)
+            fac = float(value)
+            if fac < fmin:
+                fac, why = fmin, ("flange_min", lo)
+            return M.scale(part, fac), fac, why
         if h["kind"] == "angle":
             f = M.flange_by_id(part, h["fid"])
             sgn = 1.0 if float(f["angle"]) >= 0 else -1.0
@@ -395,7 +437,7 @@ class Tool:
         return None, value, None
 
     def value_kind(self, h):
-        return "angle" if h["kind"] == "angle" else "length"
+        return {"angle": "angle", "scale": "scale"}.get(h["kind"], "length")
 
     # ---- events
     def press(self, ev):
@@ -408,6 +450,19 @@ class Tool:
         g = self.group()
         part = copy.deepcopy(part_of(g))
         self.close_editor()
+        if h["kind"] == "corner":
+            ok, why = M.can_join(part, 0, h["vertex"])
+            if not ok:
+                self.message = (why, None); self.last = None
+                self.vp.update()
+                return True
+            cur = M.joint_of(part, 0, h["vertex"])
+            nxt = M.JOINTS[(M.JOINTS.index(cur) + 1) % len(M.JOINTS)]
+            self.message = None
+            self.commit(g, M.set_joint(part, 0, h["vertex"], nxt))
+            self.last = None
+            self.panel.refresh()
+            return True
         dr = {"h": h, "group": g, "part": part, "old_mesh": g.mesh, "value": 0.0, "new": None}
         self.drag = dr
         if h["kind"] == "angle":
@@ -447,6 +502,10 @@ class Tool:
             self.vp.update()
             return
         dr["new"] = p; dr["value"] = shown
+        if why is None:
+            hits = M.collisions(p)
+            if hits:
+                why = ("collision", hits[0])
         self.message = why
         try:
             dr["group"].mesh = build_mesh(p)
@@ -512,7 +571,11 @@ class Tool:
                 return
             self.retype(val)
 
-        ed = valuetag.make_editor(self.vp, kind, last["value"], first, done)
+        parser = None
+        if kind == "scale":
+            size = max(M.edge_length(last["part"], 0, i) for i in range(len(last["part"]["base"]["poly"])))
+            parser = lambda text: valuetag.parse_scale(text, size)          # noqa: E731
+        ed = valuetag.make_editor(self.vp, kind, last["value"], first, done, parser=parser)
         ed.move(int(pos[0]) + 14, int(pos[1]) - 12)
         ed.show(); ed.setFocus()
         self._editor = ed
@@ -571,6 +634,12 @@ class Tool:
             active = self.drag is not None and self._same(h, self.drag["h"])
             col = QColor("#e8590c") if (active and self.message) else QColor(h["color"])
             w = 3.2 if (hot or active) else 2.2
+            if h["kind"] == "corner":
+                kind = M.joint_of(part, 0, h["vertex"])
+                r = 7 if (hot or active) else 5.5
+                p.setPen(QPen(col, 2)); p.setBrush(col if kind != "open" else QColor(255, 255, 255, 200))
+                p.drawRect(QRectF(a[0] - r, a[1] - r, 2 * r, 2 * r))
+                continue
             if b is None:
                 pen = QPen(col, w); p.setPen(pen); p.setBrush(Qt.NoBrush)
                 r = 9 if (hot or active) else 7
@@ -581,8 +650,11 @@ class Tool:
             p.setPen(QPen(col, w)); p.drawLine(QPointF(*a), QPointF(*b))
             d = b - a; ln = max(np.linalg.norm(d), 1e-6); d = d / ln; n = np.array([-d[1], d[0]])
             s = 9 if (hot or active) else 7
-            tri = [b + d * 3, b - d * s + n * s * 0.55, b - d * s - n * s * 0.55]
             p.setBrush(col); p.setPen(Qt.NoPen)
+            if h["kind"] == "scale":
+                p.drawRect(QRectF(b[0] - s * 0.6, b[1] - s * 0.6, s * 1.2, s * 1.2))
+                continue
+            tri = [b + d * 3, b - d * s + n * s * 0.55, b - d * s - n * s * 0.55]
             p.drawPolygon(QPolygonF([QPointF(*q) for q in tri]))
         # value tag
         tag = None
@@ -590,6 +662,14 @@ class Tool:
             tag = (self.drag["h"], self.drag["value"])
         elif self.last is not None and self.last["group"] is g and self._editor is None:
             tag = (self.last["h"], self.last["value"])
+        if tag is None and self.message and self.hover is not None:
+            a, b, _f = self._screen(self.hover)
+            pos = b if b is not None else a
+            f = QFont(); f.setPointSize(10); p.setFont(f); fm = p.fontMetrics()
+            msg = self.reason_text(self.message)
+            r2 = QRectF(pos[0] + 14, pos[1] + 14, fm.horizontalAdvance(msg) + 14, 22)
+            p.setBrush(QColor("#e8590c")); p.setPen(Qt.NoPen); p.drawRoundedRect(r2, 4, 4)
+            p.setPen(QColor("white")); p.drawText(r2, Qt.AlignCenter, msg)
         if tag is not None:
             h, val = tag
             a, b, _f = self._screen(h)
@@ -610,7 +690,7 @@ class Tool:
 
     @staticmethod
     def _same(h1, h2):
-        keys = ("kind", "pid", "edge", "fid", "sign")
+        keys = ("kind", "pid", "edge", "fid", "sign", "vertex")
         return all(h1.get(k) == h2.get(k) for k in keys)
 
     def _paint_flat_lines(self, g, part, p):
@@ -659,6 +739,16 @@ class Tool:
             return T("Largest bend: {v} (beyond: hem)", v=valuetag.format_angle(val))
         if code == "radius_min":
             return T("Smallest inner radius: {v}", v=fmt_fine(val))
+        if code == "width_min":
+            return T("Narrowest flange: {v}", v=fmt_len(val))
+        if code == "collision":
+            return T("Collision between panels {a} and {b}", a=val[0], b=val[1])
+        if code == "corner_square":
+            return T("Corner joint: square corners only")
+        if code == "corner_90":
+            return T("Corner joint: two 90° flanges folded the same way")
+        if code == "corner_none":
+            return T("Corner joint: a flange on each edge first")
         return code
 
 
@@ -808,6 +898,9 @@ def make_panel(app):
             self.b1 = L(0.4, 0.001); self.b2 = L(0.4, 0.001); self.bn = QSpinBox(); self.bn.setRange(3, 24); self.bn.setValue(6)
             self.t1 = L(0.26, 0.001); self.t2 = L(0.26, 0.001); self.tn = QSpinBox(); self.tn.setRange(3, 24); self.tn.setValue(6)
             self.ox = L(0.0, -10, 10); self.oy = L(0.0, -10, 10); self.hh = L(0.32, 0.001)
+            self.tx = QDoubleSpinBox(); self.ty = QDoubleSpinBox()
+            for b_ in (self.tx, self.ty):
+                b_.setRange(-80.0, 80.0); b_.setDecimals(1); b_.setSuffix("°")
             self.seg = QSpinBox(); self.seg.setRange(8, 256); self.seg.setValue(48)
             self.seam = QSpinBox(); self.seam.setRange(0, 23)
             f.addRow(T("Bottom"), self.bshape)
@@ -818,6 +911,7 @@ def make_panel(app):
             f.addRow(T("Sides") + " ", self.tn)
             f.addRow(T("Offset X / Y"), self._pair(self.ox, self.oy))
             f.addRow(T("Height"), self.hh)
+            f.addRow(T("Top tilt X / Y"), self._pair(self.tx, self.ty))
             f.addRow(T("Segments of a curve"), self.seg)
             f.addRow(T("Seam (bottom edge)"), self.seam)
             for b_ in (self.b1, self.b2, self.t1, self.t2):
@@ -833,6 +927,9 @@ def make_panel(app):
             self.btn_flat = QPushButton(icon("unfold"), T("Unfold"))
             self.btn_fold = QPushButton(icon("refold"), T("Refold"))
             row.addWidget(self.btn_flat); row.addWidget(self.btn_fold)
+            self.btn_dxf = QPushButton(icon("unfold"), T("Export the flat pattern (DXF)…"))
+            gl.addWidget(self.btn_dxf)
+            self.btn_dxf.clicked.connect(self.export_dxf)
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -842,12 +939,19 @@ def make_panel(app):
             self.fmin = QDoubleSpinBox(); self.fmin.setRange(0.5, 50); self.fmin.setDecimals(1)
             self.fmin.setValue(rules.FLANGE_MIN_FACTOR); self.fmin.setSuffix(" × t")
             f.addRow(T("Shortest flange"), self.fmin)
+            self.gap = L(rules.CORNER_GAP, 0.0, 0.05)
+            f.addRow(T("Corner gap"), self.gap)
+            self.relief = QCheckBox(T("Bend reliefs where a flange stops short"))
+            self.relief.setChecked(True)
+            f.addRow(self.relief)
             note = QLabel(T("Starting values: set them to your press brake and tools."))
             note.setWordWrap(True); note.setStyleSheet("color:#666"); f.addRow(note)
 
-            help_ = QLabel(T("Yellow arrow: pull or push an edge. Blue arrows: fold a flange. "
-                             "Orange arc: bend angle. After a drag, type a value. "
-                             "Delete over an arc: remove that flange."))
+            help_ = QLabel(T("Yellow arrow: pull or push an edge (on a flange's side: narrower or "
+                             "longer). Blue arrows: fold a flange. Orange arc: bend angle. Green "
+                             "square: scale. Purple square at a corner: click to close it (one way, "
+                             "the other, open). After a drag, type a value. Delete over an arc: "
+                             "remove that flange."))
             help_.setWordWrap(True); help_.setStyleSheet("color:#555"); lay.addWidget(help_)
             lay.addStretch(1)
 
@@ -885,7 +989,8 @@ def make_panel(app):
             self.refresh_units()
             return {"t": self.t.metres(), "material": self.mat.currentData() or "steel",
                     "r": self.r.metres(), "k": float(self.k.value()),
-                    "flange_min": float(self.fmin.value())}
+                    "flange_min": float(self.fmin.value()), "corner_gap": self.gap.metres(),
+                    "relief": bool(self.relief.isChecked())}
 
         # ---- actions
         def _add_group(self, part, name):
@@ -945,7 +1050,7 @@ def make_panel(app):
             else:
                 part = M.rectangle(self.w.metres(), self.d.metres(), origin=(0, 0, s["t"] / 2),
                                    t=s["t"], material=s["material"], r=s["r"], k=s["k"])
-            part["flange_min"] = s["flange_min"]
+            part.update(flange_min=s["flange_min"], corner_gap=s["corner_gap"], relief=s["relief"])
             self._add_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
 
         def _loft_part(self):
@@ -966,14 +1071,17 @@ def make_panel(app):
                                t=s["t"], material=s["material"], k=s["k"],
                                segments=int(self.seg.value()), seam=int(self.seam.value()))
             part["flange_min"] = s["flange_min"]
+            part["tilt"] = [float(self.tx.value()), float(self.ty.value())]
             return part
 
         def create_loft(self):
             try:
                 part = self._loft_part()
                 LO.rulings(part)
-            except ValueError:
-                self.info.setText("<span style='color:#c0392b'>" + T("Both sections must be convex.") + "</span>")
+            except ValueError as exc:
+                msg = (T("Both sections must be convex.") if "convex" in str(exc)
+                       else T("No developable sheet between these sections (top tilted too far?)."))
+                self.info.setText("<span style='color:#c0392b'>" + msg + "</span>")
                 return
             self._add_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
 
@@ -984,6 +1092,13 @@ def make_panel(app):
                 return
             new = self._loft_part()
             new["origin"] = part["origin"]; new["flat"] = part.get("flat", False)
+            try:
+                LO.rulings(new)
+            except ValueError:
+                self.info.setText("<span style='color:#c0392b'>"
+                                  + T("No developable sheet between these sections (top tilted too far?).")
+                                  + "</span>")
+                return
             self.tool.commit(g, new)
             self.refresh()
 
@@ -994,11 +1109,35 @@ def make_panel(app):
                 return
             s = self.settings()
             p = copy.deepcopy(part)
-            p.update({"t": s["t"], "material": s["material"], "k": s["k"], "flange_min": s["flange_min"]})
+            p.update({"t": s["t"], "material": s["material"], "k": s["k"], "flange_min": s["flange_min"],
+                      "corner_gap": s["corner_gap"], "relief": s["relief"]})
             if p.get("kind") == "folded":
                 p["r"] = s["r"]
             self.tool.commit(g, p)
             self.refresh()
+
+        def export_dxf(self, path=None):
+            from . import dxf
+            g = self.tool.group()
+            part = part_of(g) if g is not None else None
+            if part is None:
+                return None
+            if path is None:
+                from PySide6.QtWidgets import QFileDialog
+                path, _flt = QFileDialog.getSaveFileName(self, T("Export the flat pattern (DXF)…"),
+                                                         (g.name or "sheet") + ".dxf", "DXF (*.dxf)")
+                if not path:
+                    return None
+            u = _units()
+            try:
+                unit = u.model_unit()
+            except Exception:                                # noqa: BLE001
+                unit = "mm"
+            text = dxf.dxf_text(part, unit, {"up": T("UP"), "down": T("DOWN")})
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+            self.info.setText(self.info.text() + "<br>" + T("Saved: {p}", p=path))
+            return path
 
         def set_flat(self, flat):
             g = self.tool.group()

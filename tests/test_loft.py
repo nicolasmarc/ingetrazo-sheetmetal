@@ -66,3 +66,37 @@ def test_concave_refused():
     with pytest.raises(ValueError):
         LO.rulings({"bottom": {"shape": "polygon", "n": 3, "dia": 0.2}, "top": {"shape": "circle", "dia": 0.1},
                     "height": 0.1, "segments": 8, "offset": [0, 0], "seam": 0} | {"bottom": {"shape": "rect", "w": -0.2, "d": 0.2}})
+
+
+@pytest.mark.parametrize("tilt", [(15, 0), (0, 25), (20, -10), (45, 0)])
+def test_tilted_top_is_developable(tilt):
+    p = LO.new_loft({"shape": "rect", "w": 0.4, "d": 0.4}, {"shape": "circle", "dia": 0.26}, 0.32,
+                    offset=(0.04, 0.025), segments=48)
+    p["tilt"] = list(tilt)
+    A, B, seq, folds = LO.rulings(p)
+    c, u, v, n = LO.top_frame(p)
+    assert np.allclose((B - c) @ n, 0)                    # the top section lies in the tilted plane
+    # every step's triangle supports the whole sheet (all points on one side of its plane)
+    P = np.vstack([A, B])
+    for s in range(len(seq) - 1):
+        (i0, j0), (i1, j1) = seq[s], seq[s + 1]
+        tri = [A[i0], A[i1], B[j0]] if i1 != i0 else [A[i0], B[j1], B[j0]]
+        nn = np.cross(tri[1] - tri[0], tri[2] - tri[0])
+        if np.linalg.norm(nn) < 1e-12:
+            continue
+        d = (P - tri[0]) @ (nn / np.linalg.norm(nn))
+        assert d.max() < 1e-9 or d.min() > -1e-9
+    fa, fb = LO.unfold(p)
+    pts, tris = LO._flat_outline(fa, fb)
+    signs = {np.sign((pts[b] - pts[a])[0] * (pts[c_] - pts[a])[1] - (pts[b] - pts[a])[1] * (pts[c_] - pts[a])[0])
+             for a, b, c_ in tris}
+    assert len(signs) == 1
+    bad, vol = manifold_and_volume(*LO.solid(p))
+    assert bad == 0 and vol == pytest.approx(LO.report(p)["area"] * p["t"], rel=5e-3)
+
+
+def test_tilt_too_far_is_refused():
+    p = LO.new_loft({"shape": "rect", "w": 0.4, "d": 0.4}, {"shape": "circle", "dia": 0.26}, 0.1)
+    p["tilt"] = [75, 0]
+    with pytest.raises(ValueError):
+        LO.rulings(p)
