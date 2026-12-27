@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6 — not released
+
+FR : plusieurs pièces de tôle sélectionnées : Déplier / Replier les traitent toutes (une seule annulation) et « Exporter le développé (DXF)… » les met toutes dans un seul DXF, côte à côte, chaque développé nommé dessous ; le panneau liste leurs tailles. DXF écrit en ANSI 1252 (accents des noms conservés).
+
+EN: several sheet parts selected: Unfold / Refold act on all of them (one undo step) and "Export the flat pattern (DXF)…" puts them all in one DXF, side by side, each named under it; the panel lists their sizes. DXF written in ANSI 1252 (accents in names kept).
+
 ## 0.2.5 — not released
 
 FR : facteur K automatique selon la norme choisie : DIN 6935 (k = 0,65 + 0,5 lg(r/e), K = k/2, 0,5 dès r/e ≥ 5) ou Machinery's Handbook (K ≈ 0,447) ; ou ta propre table r/e : K (lue en ligne droite entre les lignes) ; ou une valeur fixe. Recalculé à chaque changement de rayon ou d'épaisseur, affiché dans le panneau et le rapport. DIN 6935 par défaut ; les pièces faites avant gardent leur K fixe.

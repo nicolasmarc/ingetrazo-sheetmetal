@@ -127,10 +127,60 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
     return out
 
 
+def _shift(dr, dx, dy):
+    """A copy of a drawing moved by (dx, dy)."""
+    d = np.array([dx, dy])
+    return {"outline": [[np.asarray(p) + d for p in poly] for poly in dr["outline"]],
+            "bend": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["bend"]],
+            "limit": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["limit"]],
+            "ruling": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["ruling"]],
+            "text": [(np.asarray(p) + d, h, txt, ang) for p, h, txt, ang in dr["text"]]}
+
+
+def _bounds(dr):
+    pts = [p for poly in dr["outline"] for p in poly]
+    if not pts:
+        return np.zeros(2), np.zeros(2)
+    P = np.asarray(pts, float)
+    return P.min(0), P.max(0)
+
+
+def layout(parts, labels=None, per_metre=1000.0):
+    """Several flat patterns side by side, each with its name under it: one drawing.
+
+    ``parts``: ``[(part, name)]``. The gap between two patterns is 50 mm (or a tenth of the
+    largest pattern, whichever is more)."""
+    drawings = [(flat_drawing(p, labels, per_metre), name) for p, name in parts]
+    sizes = [(_bounds(d)[1] - _bounds(d)[0]) for d, _n in drawings]
+    gap = max(0.05, 0.1 * max([max(sz) for sz in sizes] or [0.0]))
+    out = {"outline": [], "bend": [], "limit": [], "ruling": [], "text": []}
+    x = 0.0
+    for (dr, name), sz in zip(drawings, sizes):
+        lo, _hi = _bounds(dr)
+        moved = _shift(dr, x - lo[0], -lo[1])
+        for k in out:
+            out[k] += moved[k]
+        h = max(0.006, 0.03 * max(sz))
+        if name:
+            out["text"].append((np.array([x + sz[0] / 2, -1.6 * h]), h, name, 0.0))
+        x += sz[0] + gap
+    return out
+
+
 def dxf_text(part, doc_unit="mm", labels=None) -> str:
+    """The flat pattern of one part as DXF text."""
     unit = file_unit(doc_unit)
+    return _write(flat_drawing(part, labels, PER_METRE[unit]), unit)
+
+
+def dxf_text_many(parts, doc_unit="mm", labels=None) -> str:
+    """Several parts' flat patterns in one DXF, side by side: ``parts`` = ``[(part, name)]``."""
+    unit = file_unit(doc_unit)
+    return _write(layout(parts, labels, PER_METRE[unit]), unit)
+
+
+def _write(dr, unit) -> str:
     k = PER_METRE[unit]
-    dr = flat_drawing(part, labels, k)
     L = []
 
     def w(code, val):
@@ -141,6 +191,7 @@ def dxf_text(part, doc_unit="mm", labels=None) -> str:
 
     w(0, "SECTION"); w(2, "HEADER")
     w(9, "$ACADVER"); w(1, "AC1009")
+    w(9, "$DWGCODEPAGE"); w(3, "ANSI_1252")
     w(9, "$INSUNITS"); w(70, INSUNITS[unit])
     w(9, "$MEASUREMENT"); w(70, 0 if unit in ("in", "ft") else 1)
     w(0, "ENDSEC")
@@ -167,3 +218,9 @@ def dxf_text(part, doc_unit="mm", labels=None) -> str:
         w(40, num(h)); w(1, txt); w(50, f"{ang:.3f}"); w(72, 1); w(11, num(p[0])); w(21, num(p[1])); w(31, "0.0")
     w(0, "ENDSEC"); w(0, "EOF")
     return "\n".join(L) + "\n"
+
+
+def save(path, text):
+    """Write DXF text in the code page the header names (accents in part names survive)."""
+    with open(path, "w", encoding="cp1252", errors="replace", newline="\n") as fh:
+        fh.write(text)

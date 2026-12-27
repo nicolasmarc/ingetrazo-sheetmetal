@@ -215,6 +215,43 @@ class Tool:
             return self.drag["group"]
         return None
 
+    def groups(self):
+        """Every sheet part in the selection (a box selection may hold other things too)."""
+        try:
+            sel = list(self.vp.scene.selection)
+        except Exception:                                    # noqa: BLE001
+            return []
+        out = [g for g in sel if part_of(g) is not None]
+        if not out and self.group() is not None:
+            out = [self.group()]
+        return out
+
+    def commit_many(self, items):
+        """Several parts changed in ONE undo step: ``items`` = ``[(group, part)]``."""
+        if len(items) == 1:
+            return self.commit(*items[0])
+        Command = _command_base()
+        cmds = [make_edit_command(g, p) for g, p in items]
+
+        class Many(Command):
+            def do(self, scene):
+                for c in cmds:
+                    c.do(scene)
+
+            def undo(self, scene):
+                for c in reversed(cmds):
+                    c.undo(scene)
+
+        cmd = Many()
+        if not self.vp.history.execute(cmd):
+            return None
+        try:
+            self.vp.notify_scene_changed()
+        except Exception:                                    # noqa: BLE001
+            pass
+        self.vp.update()
+        return cmd
+
     @staticmethod
     def world(group, p):
         xf = getattr(group, "xform", None)
@@ -1264,7 +1301,7 @@ def make_panel(app):
                 part = M.rectangle(self.w.metres(), self.d.metres(), origin=(0, 0, s["t"] / 2),
                                    t=s["t"], material=s["material"], r=s["r"], k=s["k"])
             part.update(flange_min=s["flange_min"], corner_gap=s["corner_gap"], relief=s["relief"])
-            self._add_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
+            return self._add_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
 
         def _loft_part(self):
             s = self.settings()
@@ -1348,7 +1385,7 @@ def make_panel(app):
                        else T("No developable sheet between these sections (top tilted too far?)."))
                 self.info.setText("<span style='color:#c0392b'>" + msg + "</span>")
                 return
-            self._add_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
+            return self._add_group(part, T("Sheet loft {t}", t=fmt_fine(part["t"])))
 
         def loft_between(self, outlines):
             """A sheet loft between the two outlines drawn and selected in the model; the
@@ -1438,10 +1475,13 @@ def make_panel(app):
             self.refresh()
 
         def export_dxf(self, path=None):
+            """One DXF with the flat pattern of every sheet part selected (side by side, each
+            named under it when there are several)."""
             from . import dxf
-            g = self.tool.group()
-            part = part_of(g) if g is not None else None
-            if part is None:
+            groups = self.tool.groups()
+            if not groups:
+                self.info.setText("<span style='color:#c0392b'>"
+                                  + T("Select one or more sheet parts first.") + "</span>")
                 return None
             if not isinstance(path, str) or not path:
                 import os
@@ -1454,7 +1494,8 @@ def make_panel(app):
                     folder = str(os.path.dirname(str(cur)))
                 if not folder:
                     folder = os.path.expanduser("~")
-                stem = re.sub(r"[^\w .-]+", "_", g.name or "sheet").strip() or "sheet"
+                name = groups[0].name if len(groups) == 1 else T("flat patterns")
+                stem = re.sub(r"[^\w .-]+", "_", name or "sheet").strip() or "sheet"
                 path, _flt = QFileDialog.getSaveFileName(self, T("Export the flat pattern (DXF)…"),
                                                          os.path.join(folder, stem + ".dxf"), "DXF (*.dxf)")
                 if not path:
@@ -1467,23 +1508,48 @@ def make_panel(app):
                 unit = u.model_unit()
             except Exception:                                # noqa: BLE001
                 unit = "mm"
-            text = dxf.dxf_text(part, unit, {"up": T("UP"), "down": T("DOWN")})
-            with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
-            self.info.setText(self.info.text() + "<br>" + T("Saved: {p}", p=path))
+            labels = {"up": T("UP"), "down": T("DOWN")}
+            if len(groups) == 1:
+                text = dxf.dxf_text(part_of(groups[0]), unit, labels)
+            else:
+                names = []
+                for i, g in enumerate(groups, 1):
+                    nm = g.name or T("Sheet")
+                    names.append(f"{i}. {nm}" if [x.name for x in groups].count(g.name) > 1 else nm)
+                text = dxf.dxf_text_many([(part_of(g), n) for g, n in zip(groups, names)], unit, labels)
+            dxf.save(path, text)
+            self.info.setText(self.info.text() + "<br>" + T("Saved: {p} ({n} flat patterns)", p=path, n=len(groups)))
             return path
 
         def set_flat(self, flat):
-            g = self.tool.group()
-            part = part_of(g) if g is not None else None
-            if part is None or bool(part.get("flat")) == flat:
+            items = []
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part is not None and bool(part.get("flat")) != flat:
+                    p = copy.deepcopy(part); p["flat"] = flat
+                    items.append((g, p))
+            if not items:
                 return
-            p = copy.deepcopy(part); p["flat"] = flat
             self.tool.last = None
-            self.tool.commit(g, p)
+            self.tool.commit_many(items)
             self.refresh()
 
         def refresh(self, *_a):
+            many = self.tool.groups()
+            if len(many) > 1:
+                lines = [T("{n} sheet parts selected: Unfold, Refold and the DXF act on all of them.",
+                           n=len(many))]
+                for g_ in many:
+                    p_ = part_of(g_)
+                    try:
+                        rp = (LO.report(p_) if p_.get("kind") == "loft" else
+                              MF.report(p_) if p_.get("kind") == "surface" else M.flat_report(p_))
+                        lines.append("· " + T("{name}: {a} × {b}", name=g_.name,
+                                              a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])))
+                    except Exception:                        # noqa: BLE001
+                        lines.append("· " + str(g_.name))
+                self.info.setText("<br>".join(lines))
+                return
             g = self.tool.group()
             part = part_of(g) if g is not None else None
             if part is None:
@@ -1563,8 +1629,12 @@ def setup_ui(app):
             g = tool.group()
         except Exception:                                    # noqa: BLE001
             g = None
-        if g is not state["sel"]:
-            state["sel"] = g
+        try:
+            key = (g, tuple(id(x) for x in tool.groups()))
+        except Exception:                                    # noqa: BLE001
+            key = (g, ())
+        if key != state["sel"]:
+            state["sel"] = key
             if tool.last is not None and tool.last["group"] is not g:
                 tool.last = None
             panel.refresh()

@@ -125,9 +125,15 @@ FR = {
     "Narrowest flange: {v}": "Bord le plus étroit : {v}",
     "No developable sheet between these sections (top tilted too far?).":
         "Pas de tôle développable entre ces sections (haut trop incliné ?).",
-    "Saved: {p}": "Enregistré : {p}",
     "Top tilt X / Y": "Inclinaison du haut X / Y",
     "UP": "HAUT",
+    "Select one or more sheet parts first.": "Sélectionne d'abord une ou plusieurs pièces de tôle.",
+    "flat patterns": "developpes",
+    "Sheet": "Tôle",
+    "Saved: {p} ({n} flat patterns)": "Enregistré : {p} ({n} développés)",
+    "{n} sheet parts selected: Unfold, Refold and the DXF act on all of them.":
+        "{n} pièces de tôle sélectionnées : Déplier, Replier et le DXF agissent sur toutes.",
+    "{name}: {a} × {b}": "{name} : {a} × {b}",
     "Automatic: DIN 6935": "Automatique : DIN 6935",
     "Automatic: Machinery's Handbook": "Automatique : Machinery's Handbook",
     "My table (r/t : K)": "Ma table (r/e : K)",
@@ -234,9 +240,15 @@ ES = {
     "Narrowest flange: {v}": "Pestaña más estrecha: {v}",
     "No developable sheet between these sections (top tilted too far?).":
         "No hay chapa desarrollable entre estas secciones (¿arriba demasiado inclinada?).",
-    "Saved: {p}": "Guardado: {p}",
     "Top tilt X / Y": "Inclinación de arriba X / Y",
     "UP": "ARRIBA",
+    "Select one or more sheet parts first.": "Selecciona primero una o varias piezas de chapa.",
+    "flat patterns": "desarrollos",
+    "Sheet": "Chapa",
+    "Saved: {p} ({n} flat patterns)": "Guardado: {p} ({n} desarrollos)",
+    "{n} sheet parts selected: Unfold, Refold and the DXF act on all of them.":
+        "{n} piezas de chapa seleccionadas: Desplegar, Replegar y el DXF actúan sobre todas.",
+    "{name}: {a} × {b}": "{name}: {a} × {b}",
     "Automatic: DIN 6935": "Automático: DIN 6935",
     "Automatic: Machinery's Handbook": "Automático: Machinery's Handbook",
     "My table (r/t : K)": "Mi tabla (r/e : K)",

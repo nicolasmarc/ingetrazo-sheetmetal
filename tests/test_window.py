@@ -276,3 +276,33 @@ def test_k_choice_in_panel(win):
     panel._k_changed(); panel.apply_material(); _pump(app, 0.05)
     assert ui.rules.k_factor(ui.part_of(tool.group())) == pytest.approx(0.31)
     panel.kmode.setCurrentIndex(panel.kmode.findData("din6935"))
+
+
+def test_several_parts_unfold_and_export_together(win, tmp_path):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    made = []
+    for _i in range(3):
+        vp.scene.selection.clear(); made.append(panel.create_loft()); _pump(app, 0.05)
+    vp.scene.selection.clear()
+    for g in made:
+        vp.scene.selection.add(g)
+    panel.refresh()
+    assert "3" in panel.info.text()
+    n0 = len(vp.history.undo_stack)
+    panel.set_flat(True); _pump(app, 0.05)
+    assert all(ui.part_of(g)["flat"] for g in made)
+    assert len(vp.history.undo_stack) == n0 + 1               # one undo step for all
+    path = panel.export_dxf(str(tmp_path / "three.dxf"))
+    import io
+    ezdxf = pytest.importorskip("ezdxf")
+    doc = ezdxf.readfile(path)
+    polys = [e for e in doc.modelspace() if e.dxftype() == "POLYLINE"]
+    assert len(polys) == 3
+    xs = sorted(min(v.dxf.location.x for v in p.vertices) for p in polys)
+    ends = sorted(max(v.dxf.location.x for v in p.vertices) for p in polys)
+    assert xs[1] > ends[0] and xs[2] > ends[1]                # side by side, no overlap
+    names = [e.dxf.text for e in doc.modelspace() if e.dxftype() == "TEXT"]
+    assert any("1." in n for n in names) and any("3." in n for n in names)
+    vp.history.undo(); _pump(app, 0.05)
+    assert not any(ui.part_of(g)["flat"] for g in made)
