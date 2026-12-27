@@ -25,6 +25,7 @@ import numpy as np
 from . import loft as LO
 from . import meshflat as MF
 from . import model as M
+from . import features as FT
 from . import rules, valuetag
 from .icons import icon
 from .lang import T
@@ -286,6 +287,7 @@ class Tool:
         self.message = None       # why a value was held back
         self._editor = None
         self.enabled = True
+        self.mode = None          # "hole", "gusset", "rib": the next click places them
 
     # ---- the part under the tool
     @property
@@ -594,6 +596,12 @@ class Tool:
         from PySide6.QtCore import Qt
         if ev.button() != Qt.LeftButton:
             return False
+        if self.mode is not None:
+            o, u = self._ray(ev.position())
+            if o is None:
+                return False
+            self.panel.pick(np.asarray(o, float), np.asarray(u, float))
+            return True
         h = self.handle_at(ev.position())
         if h is None:
             return False
@@ -908,6 +916,16 @@ class Tool:
             return T("Corner joint: two 90° flanges folded the same way")
         if code == "corner_none":
             return T("Corner joint: a flange on each edge first")
+        if code == "hole_edge":
+            return T("A hole crosses its face's border")
+        if code == "hole_overlap":
+            return T("Two holes overlap")
+        if code == "hole_lost":
+            return T("A hole lost its face (the flange was removed)")
+        if code == "hole_bend":
+            return T("A hole too near a bend: it will deform (keep {v} from the bend)", v=fmt_fine(val))
+        if code == "text":
+            return val
         return code
 
 
@@ -943,6 +961,10 @@ class DragFilter:
             return tl.release(ev)
         if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
             k = ev.key()
+            if k == Qt.Key_Escape and tl.mode is not None:
+                if t == QEvent.KeyPress:
+                    tl.mode = None; tl.panel.refresh()
+                ev.accept(); return True
             if k == Qt.Key_Escape and tl.drag is not None:
                 if t == QEvent.KeyPress:
                     tl.cancel()
@@ -1127,9 +1149,87 @@ def make_panel(app):
             self.dxf_each.setChecked(str(_QS().value("sheetmetal/dxf_each", "false")).lower() in ("true", "1"))
             self.dxf_each.toggled.connect(lambda on: _QS().setValue("sheetmetal/dxf_each", bool(on)))
             gl.addWidget(self.dxf_each)
+            row = QHBoxLayout(); gl.addLayout(row)
+            row.addWidget(QLabel(T("Loft: press-brake lines every")))
+            self.brake = QDoubleSpinBox(); self.brake.setRange(0.0, 90.0); self.brake.setDecimals(1)
+            self.brake.setSuffix("°")
+            self.brake.setToolTip(T("0: every ruling gets its angle and direction. Otherwise the rulings "
+                                    "are gathered into press-brake lines (BRAKE layer) of about this angle."))
+            try:
+                self.brake.setValue(float(_QS().value("sheetmetal/brake_step", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                pass
+            self.brake.valueChanged.connect(lambda v: _QS().setValue("sheetmetal/brake_step", float(v)))
+            row.addWidget(self.brake)
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
+
+            # holes
+            g, f = self._section(T("Holes and slots"), "holes", QFormLayout, False); lay.addWidget(g)
+            self.hshape = QComboBox()
+            self.hshape.addItem(T("Round hole"), "round"); self.hshape.addItem(T("Rectangular slot"), "slot")
+            self.hd = L(0.01, 0.0005, 1.0); self.hw = L(0.004, 0.0005, 1.0)
+            self.hn = QSpinBox(); self.hn.setRange(1, 200); self.hn.setValue(1)
+            self.hp = L(0.05, 0.0, 10.0)
+            f.addRow(T("Shape"), self.hshape)
+            f.addRow(T("Ø or slot length"), self.hd)
+            f.addRow(T("Slot width"), self.hw)
+            f.addRow(T("Count in a row"), self.hn)
+            f.addRow(T("Pitch"), self.hp)
+            self.btn_hole = QPushButton(icon("hole"), T("Place: click on a flat face of the part"))
+            self.btn_hole.setToolTip(T("The row runs along the face's bend (or its longest edge), "
+                                       "centred where you click. Folded parts, and parts made from faces."))
+            self.btn_hole_clear = QPushButton(T("Remove the holes of the selected part"))
+            f.addRow(self.btn_hole); f.addRow(self.btn_hole_clear)
+
+            # reinforcement
+            g, f = self._section(T("Reinforcement"), "reinf", QFormLayout, False); lay.addWidget(g)
+            self.gleg = L(0.0, 0.0, 10.0)
+            self.gleg.setToolTip(T("0: seven tenths of the flange's length."))
+            self.gn = QSpinBox(); self.gn.setRange(1, 50); self.gn.setValue(2)
+            self.gt = L(0.0, 0.0, 0.1)
+            self.gt.setToolTip(T("0: the part's own thickness."))
+            f.addRow(T("Gusset leg"), self.gleg)
+            f.addRow(T("Gussets on the bend"), self.gn)
+            f.addRow(T("Gusset thickness"), self.gt)
+            self.btn_gusset = QPushButton(icon("gusset"), T("Welded gussets: click a flange"))
+            self.btn_gusset.setToolTip(T("Triangular plates welded in the bend's corner, corner cut "
+                                         "to clear the radius. Each is a part of its own, with its flat "
+                                         "pattern."))
+            f.addRow(self.btn_gusset)
+            self.rn = QSpinBox(); self.rn.setRange(0, 50); self.rn.setValue(2)
+            self.rn.setToolTip(T("0 takes the ribs off the flange you click."))
+            self.rw = L(0.0, 0.0, 1.0); self.rh = L(0.0, 0.0, 1.0)
+            self.rw.setToolTip(T("0: six times the thickness (at least 8 mm)."))
+            self.rh.setToolTip(T("0: the inner radius plus three thicknesses."))
+            f.addRow(T("Ribs on the bend"), self.rn)
+            f.addRow(T("Rib width"), self.rw)
+            f.addRow(T("Rib depth"), self.rh)
+            self.btn_rib = QPushButton(icon("rib"), T("Pressed ribs: click a flange"))
+            self.btn_rib.setToolTip(T("Stiffening ribs pressed across the bend. The flat pattern keeps "
+                                      "the plain bend and marks each rib (RIB layer): the rib stretches "
+                                      "the metal a little, so it is not exactly developable."))
+            f.addRow(self.btn_rib)
+
+            # assembly
+            g, f = self._section(T("Assembly"), "assembly", QFormLayout, False); lay.addWidget(g)
+            self.tw = L(0.0, 0.0, 1.0)
+            self.tw.setToolTip(T("0: chosen from the edge's length."))
+            self.tn_ = QSpinBox(); self.tn_.setRange(1, 20); self.tn_.setValue(2)
+            self.tgap = L(0.0002, 0.0, 0.01)
+            f.addRow(T("Tab width"), self.tw)
+            f.addRow(T("Tabs per edge"), self.tn_)
+            f.addRow(T("Slot clearance"), self.tgap)
+            self.btn_tabs = QPushButton(icon("tabs"), T("Tabs and slots between the 2 selected parts"))
+            self.btn_tabs.setToolTip(T("The edges of one part that rest on a face of the other get "
+                                       "tabs, the face gets the slots. A gusset and its folded part, "
+                                       "two plates of a welded box..."))
+            self.btn_bom = QPushButton(icon("bom"), T("Bill of sheets (CSV)…"))
+            self.btn_bom.setToolTip(T("Every sheet part selected (or every one in the model): "
+                                      "material, thickness, flat size, area, mass. Same parts counted "
+                                      "together."))
+            f.addRow(self.btn_tabs); f.addRow(self.btn_bom)
 
             # rules
             g, f = self._section(T("Rules"), "rules", QFormLayout, False); lay.addWidget(g)
@@ -1159,6 +1259,12 @@ def make_panel(app):
             self.btn_convert.clicked.connect(lambda *_a: self.convert_faces())
             self.btn_loft_upd.clicked.connect(lambda *_a: self.update_loft())
             self.btn_apply.clicked.connect(lambda *_a: self.apply_material())
+            self.btn_hole.clicked.connect(lambda *_a: self.arm("hole"))
+            self.btn_hole_clear.clicked.connect(lambda *_a: self.clear_holes())
+            self.btn_gusset.clicked.connect(lambda *_a: self.arm("gusset"))
+            self.btn_rib.clicked.connect(lambda *_a: self.arm("rib"))
+            self.btn_tabs.clicked.connect(lambda *_a: self.make_tabs())
+            self.btn_bom.clicked.connect(lambda *_a: self.export_bom())
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
             self.btn_fold.clicked.connect(lambda: self.set_flat(False))
             self._material_defaults()
@@ -1627,7 +1733,7 @@ def make_panel(app):
                 unit = u.model_unit()
             except Exception:                                # noqa: BLE001
                 unit = "mm"
-            labels = {"up": T("UP"), "down": T("DOWN")}
+            labels = self.dxf_labels()
             if len(groups) == 1:
                 text = dxf.dxf_text(part_of(groups[0]), unit, labels)
             else:
@@ -1668,7 +1774,7 @@ def make_panel(app):
                 unit = u.model_unit()
             except Exception:                                # noqa: BLE001
                 unit = "mm"
-            labels = {"up": T("UP"), "down": T("DOWN")}
+            labels = self.dxf_labels()
             paths, taken = [], set()
             for g in groups:
                 stem = re.sub(r"[^\w .-]+", "_", g.name or T("Sheet")).strip() or "sheet"
@@ -1681,6 +1787,239 @@ def make_panel(app):
                 paths.append(path)
             self.info.setText(self.info.text() + "<br>" + T("Saved {n} DXF files in {f}", n=len(paths), f=folder))
             return paths
+
+        def dxf_labels(self):
+            return {"up": T("UP"), "down": T("DOWN"), "rib": T("RIB"),
+                    "brake_step": float(self.brake.value())}
+
+        # ---- clicks on the part: holes, gussets, ribs
+        def arm(self, mode):
+            """The next click on a sheet part in the model places holes, gussets or ribs."""
+            self.tool.mode = mode
+            msg = {"hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
+                   "gusset": T("Click on a flange: its bend gets the gussets (Esc: cancel)."),
+                   "rib": T("Click on a flange: its bend gets the ribs (Esc: cancel).")}[mode]
+            self.info.setText("<b>" + msg + "</b>")
+            self.app.viewport.update()
+
+        def _sheet_groups(self):
+            try:
+                return [g for g in self.app.viewport.scene.groups if is_sheet(g)]
+            except Exception:                                # noqa: BLE001
+                return []
+
+        def _hit(self, O, D, kinds=("folded", "surface")):
+            """The nearest sheet part under a ray: ``(group, part, hit)``."""
+            best = None
+            for g in self._sheet_groups():
+                part = part_of(g)
+                if part.get("flat") or part.get("kind") not in kinds:
+                    continue
+                h = FT.ray_panel(part, O, D) if part["kind"] == "folded" else FT.ray_surface(part, O, D)
+                if h is not None and (best is None or h[0] < best[2][0]):
+                    best = (g, part, h)
+            return best
+
+        def _say(self, text, bad=True):
+            col = "#c0392b" if bad else "#1a7f4b"
+            self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
+
+        def pick(self, O, D):
+            """What a click does while a mode is armed (``O``, ``D``: the click's ray)."""
+            mode = self.tool.mode
+            self.tool.mode = None
+            if mode == "hole":
+                return self.place_holes(O, D)
+            if mode in ("gusset", "rib"):
+                hit = self._hit(O, D, ("folded",))
+                if hit is None or hit[2][1] == 0:
+                    self._say(T("Click on a flange (not on the base plate)."))
+                    return None
+                g, part, h = hit
+                return self.add_gussets(g, part, h[1]) if mode == "gusset" else self.add_ribs(g, part, h[1])
+            return None
+
+        def _hole_list(self):
+            if self.hshape.currentData() == "slot":
+                return lambda c, ax: [{"c": q["c"], "w": self.hd.metres(), "h": self.hw.metres(),
+                                       "a": math.atan2(ax[1], ax[0])}
+                                      for q in FT.row_of_holes(c, ax, 1.0, self.hn.value(), self.hp.metres())]
+            return lambda c, ax: FT.row_of_holes(c, ax, self.hd.metres(), self.hn.value(), self.hp.metres())
+
+        def place_holes(self, O, D):
+            hit = self._hit(O, D)
+            if hit is None:
+                self._say(T("No flat face of a sheet part there."))
+                return None
+            g, part, h = hit
+            make = self._hole_list()
+            if part["kind"] == "folded":
+                pid = h[1]
+                pans, _b = M.panels(part)
+                ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pans[0].poly))
+                holes = make(h[2], ax)
+                why = FT.holes_fit(part, pid, holes)
+                if why:
+                    self._say(Tool.reason_text((why, None)))
+                    return None
+                self.tool.commit(g, FT.add_holes(part, pid, holes))
+                self.refresh()
+                return g
+            pt = np.asarray(h[2], float)
+
+            def outlines(a, X, Y, border):
+                c = (float((pt - a) @ X), float((pt - a) @ Y))
+                return [FT.hole_outline(x) for x in make(c, FT.longest_edge_dir(border))]
+            try:
+                new = FT.cut_surface_holes(part, h[1], outlines)
+            except ValueError:
+                self._say(T("The holes must stay inside one flat face."))
+                return None
+            self.tool.commit(g, new)
+            self.refresh()
+            return g
+
+        def clear_holes(self):
+            items = []
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "folded" and part.get("holes"):
+                    p = copy.deepcopy(part); p["holes"] = []
+                    items.append((g, p))
+            if items:
+                self.tool.commit_many(items)
+            elif any(part_of(g).get("kind") == "surface" for g in self.tool.groups()):
+                self._say(T("A part made from faces has its holes cut in: use Undo."))
+            self.refresh()
+
+        def add_gussets(self, g, part, fid):
+            legs = None
+            if self.gleg.metres() > 0:
+                legs = (self.gleg.metres(), self.gleg.metres())
+            t = self.gt.metres() or None
+            try:
+                plates = FT.gussets(part, fid, self.gn.value(), legs, t)
+            except ValueError:
+                self._say(T("Gussets need a bend between 20° and 160°."))
+                return None
+            from core.history import SnapshotImport
+            vp = self.app.viewport
+            groups = []
+            for i, pl in enumerate(plates, 1):
+                self._k_into(pl)
+                pl["k_mode"] = part.get("k_mode", pl.get("k_mode")); pl["k"] = part.get("k", pl.get("k"))
+                groups.append(new_group(pl, T("Gusset {n} of {name}", n=i, name=g.name or T("Sheet"))))
+
+            def mutate(scene):
+                scene.groups.extend(groups)
+
+            vp.history.execute(SnapshotImport(mutate))
+            try:
+                vp.scene.selection.clear()
+                for x in groups:
+                    vp.scene.selection.add(x)
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.notify_scene_changed(); vp.update()
+            self.refresh()
+            return groups
+
+        def add_ribs(self, g, part, fid):
+            n = self.rn.value()
+            if n == 0:
+                p = copy.deepcopy(part); M.flange_by_id(p, fid).pop("ribs", None)
+            else:
+                p = FT.add_ribs(part, fid, n, self.rw.metres() or None, self.rh.metres() or None)
+            self.tool.commit(g, p)
+            self.refresh()
+            return g
+
+        # ---- assembly
+        def make_tabs(self):
+            gs = [g for g in self.tool.groups() if part_of(g).get("kind") == "folded"]
+            if len(gs) != 2:
+                self._say(T("Select exactly two folded sheet parts (a gusset and its part, two plates...)."))
+                return None
+            (ga, gb) = gs
+            w = self.tw.metres() or None
+            for a, b in ((ga, gb), (gb, ga)):
+                try:
+                    na, nb, info = FT.tab_joint(part_of(a), part_of(b), self.tn_.value(), w, self.tgap.metres())
+                except ValueError:
+                    continue
+                self.tool.commit_many([(a, na), (b, nb)])
+                self.refresh()
+                self.info.setText(self.info.text() + "<br>" + T("{n} tabs on {e} edges of {a}, slots in {b}",
+                                                                n=info["count"], e=info["edges"],
+                                                                a=a.name, b=b.name))
+                return (a, b)
+            self._say(T("No edge of one part rests on a face of the other: move them together first."))
+            return None
+
+        def joint_problems(self, part):
+            out = []
+            if not part.get("joints"):
+                return out
+            by_uid = {}
+            for g in self._sheet_groups():
+                u = g.ext[KEY].get("uid")
+                if u:
+                    by_uid[u] = g
+            for uid in {j["with"] for j in part["joints"]}:
+                other = by_uid.get(uid)
+                if other is None or not FT.joint_ok(part, part_of(other)):
+                    out.append(T("Tabs no longer sit in their slots: run Tabs and slots again."))
+                    break
+            return out
+
+        def report_of(self, part):
+            if part.get("kind") == "loft":
+                rp = LO.report(part); rp.setdefault("bends", len(LO.rulings(part)[3]))
+                return rp
+            if part.get("kind") == "surface":
+                rp = MF.report(part); rp = dict(rp); rp["bends"] = len(rp["bends"])
+                return rp
+            return M.flat_report(part)
+
+        def export_bom(self, path=None):
+            """The bill of sheets as CSV (; separated, for a spreadsheet)."""
+            import csv
+            import os
+            groups = self.tool.groups() or self._sheet_groups()
+            if not groups:
+                self._say(T("There is no sheet part in the model."))
+                return None
+            if not isinstance(path, str) or not path:
+                from PySide6.QtCore import QSettings
+                from PySide6.QtWidgets import QFileDialog
+                path, _flt = QFileDialog.getSaveFileName(self, T("Bill of sheets (CSV)…"),
+                                                         os.path.join(self._start_folder(), T("bill of sheets") + ".csv"),
+                                                         "CSV (*.csv)")
+                if not path:
+                    return None
+                if not path.lower().endswith(".csv"):
+                    path += ".csv"
+                QSettings().setValue("sheetmetal/dxf_dir", os.path.dirname(path))
+            unit = doc_unit()
+            rows = FT.bom_rows([(g.name or T("Sheet"), part_of(g)) for g in groups], self.report_of)
+            kinds = {"folded": T("Folded sheet"), "loft": T("Sheet loft"), "surface": T("Sheet from faces")}
+            with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh, delimiter=";")
+                su = suffix(unit).strip()
+                w.writerow([T("Part"), T("Qty"), T("Type"), T("Material"), T("Thickness") + f" ({su})",
+                            T("Flat length") + f" ({su})", T("Flat width") + f" ({su})", T("Area") + " (m²)",
+                            T("Mass each") + " (kg)", T("Bends"), T("Holes")])
+                tot = 0.0
+                for r in rows:
+                    kind = T("Gusset") if r["role"] == "gusset" else kinds.get(r["kind"], r["kind"])
+                    w.writerow([", ".join(r["names"]), r["qty"], kind, T(MATERIAL_NAMES.get(r["material"], r["material"])),
+                                f"{to_number(r['t'], unit):.4g}", f"{to_number(r['size'][0], unit):.5g}",
+                                f"{to_number(r['size'][1], unit):.5g}", f"{r['area']:.4f}", f"{r['mass']:.3f}",
+                                r["bends"], r["holes"]])
+                    tot += r["mass"] * r["qty"]
+                w.writerow([]); w.writerow([T("Total mass") + " (kg)", f"{tot:.3f}"])
+            self.info.setText(self.info.text() + "<br>" + T("Saved: {p} ({n} rows)", p=path, n=len(rows)))
+            return path
 
         def set_flat(self, flat):
             items = []
@@ -1751,6 +2090,17 @@ def make_panel(app):
                              T("Thickness {t} · inner radius {r} · K {k}", t=fmt_fine(part["t"]),
                                r=fmt_fine(part["r"]), k=f"{rules.k_factor(part):.3f} ({kname})")]
                     probs = M.checks(part)
+                    if part.get("role") == "gusset":
+                        lines[0] = T("Welded gusset")
+                    if part.get("holes"):
+                        lines.append(T("{n} holes or slots", n=len(part["holes"])))
+                    ribs = sum(len(f.get("ribs", [])) for f in part["flanges"])
+                    if ribs:
+                        lines.append(T("{n} pressed ribs", n=ribs))
+                    if part.get("tabs"):
+                        lines.append(T("{n} tabs", n=len(part["tabs"])))
+                    for txt in self.joint_problems(part):
+                        probs.append(("text", None, txt))
                 html = "<br>".join(lines)
                 if probs:
                     html += "<br><span style='color:#e8590c'>" + "<br>".join(

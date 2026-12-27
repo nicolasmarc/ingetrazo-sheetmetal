@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Nicolas Marc and IngeTrazo contributors.
 """The flat pattern as a DXF drawing (R12, plain text, read by every CAD program).
 
-Layers: ``OUTLINE`` (the cut outline, closed polylines), ``BEND`` (bend centre lines),
+Layers: ``OUTLINE`` (the cut outline, closed polylines), ``HOLE`` (holes and slots inside it),
+``BEND`` (bend centre lines), ``BRAKE`` (a loft's press-brake lines, when gathered),
+``RIB`` (pressed ribs),
 ``BEND_LIMIT`` (where each bend starts and ends), ``RULING`` (a loft's straight lines,
 for rolling), ``TEXT`` (each bend's angle and direction). Coordinates are in the
 document's unit, which ``$INSUNITS`` names: metric units as they are, inch forms in
@@ -17,6 +19,8 @@ import numpy as np
 from . import loft as LO
 from . import meshflat as MF
 from . import model as M
+
+INNER_BEND_DEG = 0.5          # a face edge folded more than this is drawn as a bend line
 
 INSUNITS = {"mm": 4, "cm": 5, "m": 6, "in": 1, "ft": 2}
 PER_METRE = {"mm": 1000.0, "cm": 100.0, "m": 1.0, "in": 1.0 / 0.0254, "ft": 1.0 / 0.3048}
@@ -72,46 +76,89 @@ def _clean(poly, eps=1e-9):
     return out
 
 
+KEYS = ("outline", "hole", "bend", "brake", "limit", "ruling", "rib", "text")
+
+
+def _empty():
+    return {k: [] for k in KEYS}
+
+
+def _split_holes(out, loops):
+    """The largest loop is the outline; any other loop is a hole."""
+    loops = [lp for lp in loops if len(lp) >= 3]
+    if not loops:
+        return
+    areas = [abs(float(np.dot(np.asarray(lp)[:, 0], np.roll(np.asarray(lp)[:, 1], -1))
+                       - np.dot(np.roll(np.asarray(lp)[:, 0], -1), np.asarray(lp)[:, 1]))) for lp in loops]
+    o = int(np.argmax(areas))
+    out["outline"].append(loops[o])
+    out["hole"] += [lp for k, lp in enumerate(loops) if k != o]
+
+
+def _label(a, b, h, txt, out):
+    d = np.asarray(b) - np.asarray(a)
+    rot = math.degrees(math.atan2(d[1], d[0]))
+    if rot > 90 or rot < -90:
+        rot += 180
+    out["text"].append(((np.asarray(a) + np.asarray(b)) / 2, h, txt, rot))
+
+
 def flat_drawing(part, labels=None, per_metre=1000.0):
     """``{"outline": [polygons], "bend": [segments], "limit": [...], "ruling": [...],
     "text": [(point, height, text, angle_deg)]}`` in metres, 2D."""
     labels = labels or {}
     up = labels.get("up", "UP"); down = labels.get("down", "DOWN")
-    out = {"outline": [], "bend": [], "limit": [], "ruling": [], "text": []}
+    out = _empty()
     t = float(part["t"])
     if part.get("kind") == "loft":
         fa, fb = LO.unfold(part)
         pts, tris = LO._flat_outline(fa, fb)
-        out["outline"] = [_clean(np.asarray(lp)) for lp in _loops(list(pts), [list(x) for x in tris])]
+        _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), [list(x) for x in tris])])
         _A, _B, seq, folds = LO.rulings(part)
         for s in range(1, len(seq) - 1):
             (out["bend"] if s in folds else out["ruling"]).append((fa[s], fb[s]))
+        step = float(labels.get("brake_step", 0.0) or 0.0)
+        h = max(t * 2.0, 0.0025)
+        for s, ang, is_up in LO.brake_lines(part, step):
+            if step > 0:
+                out["brake"].append((fa[s], fb[s]))
+            _label(fa[s], fb[s], h, f"{math.degrees(ang):.1f}%%d {up if is_up else down}", out)
         return out
     if part.get("kind") == "surface":
         pts, tris, res = MF.flat_mesh(part)
-        out["outline"] = [_clean(np.asarray(lp)) for lp in _loops(list(pts), tris)]
+        _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), tris)])
         P = np.asarray(part["points"], float)
         src = [tuple(t) for t in part["tris"]]          # the unfolding's own triangle order
-        # flat position of each (vertex, triangle) corner
-        corner = {}
+        by_edge = {}
         for ti, t3 in enumerate(src):
             for k_ in range(3):
-                corner.setdefault(t3[k_], []).append(res["uv"][ti][k_])
-        for i, j, ang in MF.bends(part):
-            for ti, t3 in enumerate(src):
-                if i in t3 and j in t3:                    # either side of the bend: same line
-                    a = res["uv"][ti][list(t3).index(i)]; b = res["uv"][ti][list(t3).index(j)]
-                    break
-            out["bend"].append((a, b))
-            d = b - a
-            rot = math.degrees(math.atan2(d[1], d[0]))
-            if rot > 90 or rot < -90:
-                rot += 180
-            txt = f"{math.degrees(abs(ang)):.1f}%%d {up if ang > 0 else down}"
-            out["text"].append(((a + b) / 2, max(t * 2.5, 0.003), txt, rot))
+                e = (min(t3[k_], t3[(k_ + 1) % 3]), max(t3[k_], t3[(k_ + 1) % 3]))
+                by_edge.setdefault(e, []).append(ti)
+        h = max(t * 2.0, 0.0025)
+        for i, j, ang in MF.bends(part, INNER_BEND_DEG):
+            ts = by_edge.get((min(i, j), max(i, j)), [])
+            if len(ts) != 2:
+                continue
+            t0, t1 = ts
+            T0 = src[t0]; uv0 = res["uv"][t0]
+            a = uv0[list(T0).index(i)]; b = uv0[list(T0).index(j)]
+            # the face the flat pattern shows: the 3D normal of t0 as drawn
+            n0 = np.cross(P[T0[1]] - P[T0[0]], P[T0[2]] - P[T0[0]])
+            n0 = n0 / max(np.linalg.norm(n0), 1e-30)
+            area = (uv0[1][0] - uv0[0][0]) * (uv0[2][1] - uv0[0][1]) - (uv0[1][1] - uv0[0][1]) * (uv0[2][0] - uv0[0][0])
+            if area < 0:
+                n0 = -n0
+            c1 = sum(P[x] for x in src[t1]) / 3
+            is_up = float((c1 - P[i]) @ n0) > 0
+            (out["bend"] if math.degrees(abs(ang)) >= MF.BEND_DEG else out["brake"]).append((a, b))
+            _label(a, b, h, f"{math.degrees(abs(ang)):.1f}%%d {up if is_up else down}", out)
         return out
     pts, loops, lines = M.flat_pieces(part)
-    out["outline"] = [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)]
+    _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)])
+    from . import features as FT
+    for a, b in FT.rib_marks(part):
+        out["rib"].append((a, b))
+        _label(a, b, max(t * 2.0, 0.0025), labels.get("rib", "RIB"), out)
     for fid, a, b, kind in lines:
         if kind == "centre":
             out["bend"].append((a, b))
@@ -130,11 +177,13 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
 def _shift(dr, dx, dy):
     """A copy of a drawing moved by (dx, dy)."""
     d = np.array([dx, dy])
-    return {"outline": [[np.asarray(p) + d for p in poly] for poly in dr["outline"]],
-            "bend": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["bend"]],
-            "limit": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["limit"]],
-            "ruling": [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr["ruling"]],
-            "text": [(np.asarray(p) + d, h, txt, ang) for p, h, txt, ang in dr["text"]]}
+    out = _empty()
+    for k in ("outline", "hole"):
+        out[k] = [[np.asarray(p) + d for p in poly] for poly in dr[k]]
+    for k in ("bend", "brake", "limit", "ruling", "rib"):
+        out[k] = [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr[k]]
+    out["text"] = [(np.asarray(p) + d, h, txt, ang) for p, h, txt, ang in dr["text"]]
+    return out
 
 
 def _bounds(dr):
@@ -153,7 +202,7 @@ def layout(parts, labels=None, per_metre=1000.0):
     drawings = [(flat_drawing(p, labels, per_metre), name) for p, name in parts]
     sizes = [(_bounds(d)[1] - _bounds(d)[0]) for d, _n in drawings]
     gap = max(0.05, 0.1 * max([max(sz) for sz in sizes] or [0.0]))
-    out = {"outline": [], "bend": [], "limit": [], "ruling": [], "text": []}
+    out = _empty()
     x = 0.0
     for (dr, name), sz in zip(drawings, sizes):
         lo, _hi = _bounds(dr)
@@ -195,20 +244,24 @@ def _write(dr, unit) -> str:
     w(9, "$INSUNITS"); w(70, INSUNITS[unit])
     w(9, "$MEASUREMENT"); w(70, 0 if unit in ("in", "ft") else 1)
     w(0, "ENDSEC")
-    w(0, "SECTION"); w(2, "TABLES"); w(0, "TABLE"); w(2, "LAYER"); w(70, 5)
-    for name, color, ltype in (("OUTLINE", 7, "CONTINUOUS"), ("BEND", 1, "CONTINUOUS"),
+    w(0, "SECTION"); w(2, "TABLES"); w(0, "TABLE"); w(2, "LAYER"); w(70, 8)
+    for name, color, ltype in (("OUTLINE", 7, "CONTINUOUS"), ("HOLE", 4, "CONTINUOUS"),
+                               ("BEND", 1, "CONTINUOUS"), ("BRAKE", 6, "CONTINUOUS"),
+                               ("RIB", 2, "CONTINUOUS"),
                                ("BEND_LIMIT", 8, "CONTINUOUS"), ("RULING", 8, "CONTINUOUS"),
                                ("TEXT", 3, "CONTINUOUS")):
         w(0, "LAYER"); w(2, name); w(70, 0); w(62, color); w(6, ltype)
     w(0, "ENDTAB"); w(0, "ENDSEC")
     w(0, "SECTION"); w(2, "ENTITIES")
-    for poly in dr["outline"]:
-        w(0, "POLYLINE"); w(8, "OUTLINE"); w(66, 1); w(70, 1)
-        w(10, "0.0"); w(20, "0.0"); w(30, "0.0")
-        for p in poly:
-            w(0, "VERTEX"); w(8, "OUTLINE"); w(10, num(p[0])); w(20, num(p[1])); w(30, "0.0")
-        w(0, "SEQEND"); w(8, "OUTLINE")
-    for layer, key in (("BEND", "bend"), ("BEND_LIMIT", "limit"), ("RULING", "ruling")):
+    for layer, key in (("OUTLINE", "outline"), ("HOLE", "hole")):
+        for poly in dr[key]:
+            w(0, "POLYLINE"); w(8, layer); w(66, 1); w(70, 1)
+            w(10, "0.0"); w(20, "0.0"); w(30, "0.0")
+            for p in poly:
+                w(0, "VERTEX"); w(8, layer); w(10, num(p[0])); w(20, num(p[1])); w(30, "0.0")
+            w(0, "SEQEND"); w(8, layer)
+    for layer, key in (("BEND", "bend"), ("BRAKE", "brake"), ("BEND_LIMIT", "limit"),
+                       ("RULING", "ruling"), ("RIB", "rib")):
         for a, b in dr[key]:
             w(0, "LINE"); w(8, layer)
             w(10, num(a[0])); w(20, num(a[1])); w(30, "0.0")

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — not released
+
+FR : perçages et lumières (ronds, rectangulaires, en ligne avec entraxe) placés d'un clic sur une face plane, contrôlés (débord, chevauchement, distance au pli) ; goussets soudés (pièces à part, coin dégagé du rayon) ; nervures embouties sur un pli (repère RIB au développé) ; tenons et mortaises entre deux pièces, avec alerte si une pièce bouge ensuite ; nomenclature des tôles en CSV. DXF : calques HOLE, BRAKE, RIB ; chaque pli intérieur (génératrices d'un lissage, facettes d'un cône de tôle faite de faces) porte son angle et son sens UP / DOWN ; option « plis de presse tous les … ° » pour regrouper les génératrices d'un lissage.
+
+EN: holes and slots (round, rectangular, in a row with a pitch) placed with a click on a flat face, checked (border, overlap, distance to a bend); welded gussets (parts of their own, corner clear of the radius); pressed ribs on a bend (RIB mark in the flat pattern); tabs and slots between two parts, flagged if a part moves afterwards; bill of sheets as CSV. DXF: layers HOLE, BRAKE, RIB; every inner bend (a loft's rulings, the facets of a cone made from faces) carries its angle and UP / DOWN direction; "press-brake lines every … °" option to gather a loft's rulings.
+
 ## 0.2.9 — not released
 
 FR : une pièce de tôle déplacée ou tournée avec les outils d'IngeTrazo garde sa place quand on la déplie, la replie ou la modifie (avant, elle revenait là où elle avait été créée, et plusieurs développés se superposaient). Chaque pièce garde 4 points témoins ; un déplacement rigide est reporté sur ses paramètres.

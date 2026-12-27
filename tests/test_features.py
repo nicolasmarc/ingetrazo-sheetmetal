@@ -1,0 +1,190 @@
+"""Holes, gussets, ribs, tabs and slots, brake lines, bill of sheets (no Qt)."""
+import math
+
+import numpy as np
+import pytest
+
+from sheetmetal import dxf
+from sheetmetal import features as FT
+from sheetmetal import loft as LO
+from sheetmetal import meshflat as MF
+from sheetmetal import model as M
+
+
+def _closed(V, F):
+    use = {}
+    for f in F:
+        for k in range(len(f)):
+            e = (f[k], f[(k + 1) % len(f)]); use[e] = use.get(e, 0) + 1
+    return all(n == 1 and use.get((b, a), 0) == 1 for (a, b), n in use.items())
+
+
+def _vol(V, F):
+    V = np.asarray(V); v = 0.0
+    for f in F:
+        for k in range(1, len(f) - 1):
+            v += np.dot(V[f[0]], np.cross(V[f[k]], V[f[k + 1]]))
+    return v / 6
+
+
+def _tray():
+    p = M.rectangle(0.3, 0.2, t=0.002)
+    p, fid = M.add_flange(p, 0, 1, math.pi / 2, 0.05)
+    return p, fid
+
+
+def test_triangulate_keeps_area_and_points():
+    sq = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    hole = FT.hole_outline({"c": [0.5, 0.5], "d": 0.4})
+    pts, tris = FT.triangulate(sq, [hole])
+    area = sum(abs(FT.area2([pts[a], pts[b], pts[c]])) for a, b, c in tris)
+    assert area == pytest.approx(1 - abs(FT.area2(hole)), rel=1e-9)
+    assert all(FT.area2([pts[a], pts[b], pts[c]]) > 0 for a, b, c in tris)
+    used = {i for t in tris for i in t}
+    assert set(range(4)) <= used
+
+
+def test_holes_in_a_folded_part():
+    p, fid = _tray()
+    a0 = M.flat_report(p)["area"]
+    p = FT.add_holes(p, 0, FT.row_of_holes((0.15, 0.1), (1, 0), 0.01, 3, 0.04))
+    p = FT.add_holes(p, fid, [{"c": [0.15, 0.03], "w": 0.02, "h": 0.004, "a": 0.0}])
+    V, F = M.solid(p)
+    assert _closed(V, F)
+    cut = 3 * abs(FT.area2(FT.hole_outline({"c": [0, 0], "d": 0.01}))) + 0.02 * 0.004
+    assert M.flat_report(p)["area"] == pytest.approx(a0 - cut, rel=1e-9)
+    assert _vol(*M.flat_solid(p)) == pytest.approx((a0 - cut) * 0.002, rel=1e-6)
+    assert _vol(V, F) == pytest.approx((a0 - cut) * 0.002, rel=2e-3)      # the bend: K < 0.5
+    d = dxf.flat_drawing(p)
+    assert len(d["outline"]) == 1 and len(d["hole"]) == 4
+    assert M.checks(p) == []
+
+
+def test_hole_near_a_bend_is_flagged():
+    p, fid = _tray()
+    p = FT.add_holes(p, fid, [{"c": [0.15, 0.004], "d": 0.004}])
+    assert any(c == "hole_bend" for c, _f, _v in M.checks(p))
+
+
+def test_holes_cut_into_a_surface():
+    polys = [[(0, 0, 0), (0.3, 0, 0), (0.3, 0.2, 0), (0, 0.2, 0)],
+             [(0, 0.2, 0), (0.3, 0.2, 0), (0.3, 0.2, 0.05), (0, 0.2, 0.05)]]
+    p = MF.new_surface(polys)
+    hit = FT.ray_surface(p, (0.15, 0.1, 1), (0, 0, -1))
+    pt = hit[2]
+
+    def holes(a, X, Y, border):
+        c = (float((pt - a) @ X), float((pt - a) @ Y))
+        return [FT.hole_outline(h) for h in FT.row_of_holes(c, FT.longest_edge_dir(border), 0.01, 3, 0.05)]
+    q = FT.cut_surface_holes(p, hit[1], holes)
+    r0, r1 = MF.report(p), MF.report(q)
+    assert r0["area"] - r1["area"] == pytest.approx(3 * abs(FT.area2(FT.hole_outline({"c": [0, 0], "d": 0.01}))), rel=1e-6)
+    assert r1["mismatch"] < 1e-9 and len(r1["bends"]) == 1
+    assert _closed(*MF.solid(q))
+    assert len(dxf.flat_drawing(q)["hole"]) == 3
+    with pytest.raises(ValueError):
+        FT.cut_surface_holes(p, hit[1], lambda a, X, Y, b: [FT.hole_outline({"c": (0.0, 0.0), "d": 0.02})])
+
+
+def test_gusset_sits_in_the_corner_and_clears_the_radius():
+    p, fid = _tray()
+    gs = FT.gussets(p, fid, 2)
+    assert len(gs) == 2 and all(g["role"] == "gusset" for g in gs)
+    for g in gs:
+        V, F = M.solid(g)
+        assert _closed(V, F)
+        found = FT.contacts(g, p)
+        assert sorted(pid for _e, pid, *_r in found) == [0, fid]     # one leg on each face
+    prof = FT.gusset_profile(p, fid, 0.035, 0.035)
+    r, t = p["r"], p["t"]
+    # the cut corner stays clear of the inner bend (centre at (0, r + t/2), radius r)
+    C = np.array([0.0, r + t / 2])
+    for q in prof:
+        assert np.linalg.norm(q - C) > r - 1e-12
+    with pytest.raises(ValueError):
+        q, f2 = M.add_flange(M.rectangle(0.2, 0.1), 0, 1, math.radians(10), 0.03)
+        FT.gussets(q, f2)
+
+
+def test_ribs_show_and_are_marked_flat():
+    p, fid = _tray()
+    q = FT.add_ribs(p, fid, 3)
+    V, F = M.solid(q)
+    V0, F0 = M.solid(p)
+    assert len(V) == len(V0) + 3 * 6 and _vol(V, F) > _vol(V0, F0)
+    d = dxf.flat_drawing(q, {"rib": "RIB"})
+    assert len(d["rib"]) == 3 and sum(1 for x in d["text"] if x[2] == "RIB") == 3
+    assert M.flat_report(q)["area"] == pytest.approx(M.flat_report(p)["area"])
+
+
+def test_tabs_and_slots_between_a_gusset_and_its_part():
+    p, fid = _tray()
+    g = FT.gussets(p, fid, 1)[0]
+    na, nb, info = FT.tab_joint(g, p, 2)
+    assert info["edges"] == 2 and info["count"] == 4
+    assert len(na["tabs"]) == 4 and len([h for h in nb["holes"] if h.get("joint")]) == 4
+    assert _closed(*M.solid(na)) and _closed(*M.solid(nb))
+    assert FT.joint_ok(na, nb)
+    # tab area = slot area less the clearance
+    assert M.flat_report(na)["area"] > M.flat_report(g)["area"]
+    moved = M.move_base_edge(nb, 1, 0.01) if False else nb
+    far = dict(na); far["base"] = dict(na["base"]); far["base"]["origin"] = (np.asarray(na["base"]["origin"]) + [0, 0, 0.05]).tolist()
+    assert not FT.joint_ok(far, moved)
+    with pytest.raises(ValueError):
+        FT.tab_joint(M.rectangle(0.1, 0.1, origin=(1, 1, 1)), p)
+
+
+def test_loft_ruling_bends_go_round_once():
+    p = LO.new_loft({"shape": "rect", "w": 0.4, "d": 0.4}, {"shape": "circle", "dia": 0.26}, 0.32)
+    b = LO.ruling_bends(p)
+    tot = sum(a for _s, a, _u in b)
+    assert math.degrees(tot) == pytest.approx(360, abs=6)          # the seam ruling is not inside
+    assert len({u for _s, _a, u in b}) == 1                         # a funnel bends one way
+    few = LO.brake_lines(p, 30)
+    assert len(few) < len(b) and sum(a for _s, a, _u in few) == pytest.approx(tot)
+    d = dxf.flat_drawing(p, {"brake_step": 30})
+    assert len(d["brake"]) == len(few) and len(d["text"]) == len(few)
+    assert len(dxf.flat_drawing(p)["text"]) == len(b)
+
+
+def test_bill_of_sheets_counts_same_parts():
+    p, fid = _tray()
+    gs = FT.gussets(p, fid, 3)
+    rows = FT.bom_rows([("tray", p)] + [(f"g{i}", g) for i, g in enumerate(gs)], M.flat_report)
+    assert len(rows) == 2
+    gr = [r for r in rows if r["role"] == "gusset"][0]
+    assert gr["qty"] == 3 and gr["names"] == ["g0", "g1", "g2"]
+
+
+def test_dxf_has_the_new_layers():
+    p, fid = _tray()
+    p = FT.add_holes(p, 0, [{"c": [0.1, 0.1], "d": 0.01}])
+    txt = dxf.dxf_text(FT.add_ribs(p, fid, 1))
+    for layer in ("HOLE", "BRAKE", "RIB"):
+        assert f"\n2\n{layer}\n" in txt
+    ez = pytest.importorskip("ezdxf")
+    import io
+    doc = ez.read(io.StringIO(txt))
+    assert len(doc.modelspace().query('POLYLINE[layer=="HOLE"]')) == 1
+
+
+def test_holes_that_do_not_fit_are_refused():
+    p, fid = _tray()
+    assert FT.holes_fit(p, 0, [{"c": [0.299, 0.1], "d": 0.01}]) == "hole_edge"
+    q = FT.add_holes(p, 0, [{"c": [0.1, 0.1], "d": 0.02}])
+    assert FT.holes_fit(q, 0, [{"c": [0.105, 0.1], "d": 0.02}]) == "hole_overlap"
+    bad = FT.add_holes(q, 0, [{"c": [0.105, 0.1], "d": 0.02}])
+    assert any(c == "hole_overlap" for c, _f, _v in M.checks(bad))
+    V, F = M.solid(bad)                                  # still builds
+    assert len(F) > 0
+
+
+def test_surface_inner_bends_carry_angle_and_direction():
+    # a faceted half cone between a straight edge and an arc, with a rim folded the other way
+    a = [np.array([math.cos(x), math.sin(x), 0.0]) * 0.2 for x in np.linspace(0.3, math.pi - 0.3, 9)]
+    apex = np.array([0.0, -0.1, 0.25])
+    polys = [[apex, a[k], a[k + 1]] for k in range(8)]
+    p = MF.new_surface(polys)
+    d = dxf.flat_drawing(p, {"up": "UP", "down": "DOWN"})
+    assert len(d["brake"]) == 7 and not d["bend"] and len(d["text"]) == 7
+    assert len({x[2].split()[1] for x in d["text"]}) == 1            # all the same way

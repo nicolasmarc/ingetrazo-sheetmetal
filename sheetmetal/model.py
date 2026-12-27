@@ -37,6 +37,7 @@ import math
 
 import numpy as np
 
+from . import features as FT
 from . import rules
 
 BEND_STEPS_PER_90 = 8
@@ -375,6 +376,26 @@ def relief_size(part):
 
 
 def _panel_loop(part, pan, bends, world=True):
+    """The panel's outline, in 3D (``world``) or in the flat pattern."""
+    loop = _panel_loop2(part, pan, bends)
+    return [pan.world(q) if world else pan.flat(q) for q in loop]
+
+
+def _panel_pieces(part, pan, bends):
+    """The panel as pieces in its own 2D frame: its outline alone, or triangles when it
+    has holes. ``(points, [loops])``."""
+    loop = _panel_loop2(part, pan, bends)
+    holes = FT.holes_of(part, pan.id)
+    if not holes:
+        return loop, [list(range(len(loop)))]
+    try:
+        pts, tris = FT.triangulate(loop, [FT.hole_outline(h) for h in holes])
+    except ValueError:                       # holes that cannot be cut (the checks say why)
+        return loop, [list(range(len(loop)))]
+    return list(pts), [list(t) for t in tris]
+
+
+def _panel_loop2(part, pan, bends):
     """The panel's outline as points: the bend starts (a1, b1) inserted, bend reliefs cut
     where a flange stops short of its edge's end, and the panel's own bend attachment."""
     loop = []
@@ -409,8 +430,9 @@ def _panel_loop(part, pan, bends, world=True):
                     pts += [b1 - o2 * dr, q1 - o2 * dr]
                     if np.linalg.norm(q1 - b) > 1e-9:
                         pts.append(q1)
-        for q in pts:
-            loop.append(pan.world(q) if world else pan.flat(q))
+        else:
+            pts += FT.tab_points(part, pan, i, a, b)
+        loop += [np.asarray(q, float) for q in pts]
     return loop
 
 
@@ -420,7 +442,9 @@ def mid_pieces(part, steps=None):
     pans, bends = panels(part)
     vt = _Verts(); loops = []
     for pid, pan in pans.items():
-        loops.append([vt.add(q, pan.N) for q in _panel_loop(part, pan, bends)])
+        pts, lps = _panel_pieces(part, pan, bends)
+        ids = [vt.add(pan.world(q), pan.N) for q in pts]
+        loops += [[ids[i] for i in lp] for lp in lps]
     for fid, bd in bends.items():
         par = pans[bd["parent"]]
         nseg = max(2, int(math.ceil(bd["phi"] / (math.pi / 2) * (steps or BEND_STEPS_PER_90))))
@@ -444,7 +468,9 @@ def flat_pieces(part):
     vt = _Verts(); loops = []; lines = []
     z = np.array([0.0, 0.0, 1.0])
     for pid, pan in pans.items():
-        loops.append([vt.add(np.r_[q, 0.0], z) for q in _panel_loop(part, pan, bends, world=False)])
+        pts, lps = _panel_pieces(part, pan, bends)
+        ids = [vt.add(np.r_[pan.flat(q), 0.0], z) for q in pts]
+        loops += [[ids[i] for i in lp] for lp in lps]
     for fid, bd in bends.items():
         par = pans[bd["parent"]]
         A = par.flat(bd["a1"]); B = par.flat(bd["b1"])
@@ -495,7 +521,12 @@ def solid(part):
     if part.get("flat"):
         return flat_solid(part)
     vt, loops = mid_pieces(part)
-    return thicken(vt.pos, vt.nrm, loops, t)
+    V, F = thicken(vt.pos, vt.nrm, loops, t)
+    RV, RF = FT.rib_solids(part)
+    if len(RV):
+        F = F + [[i + len(V) for i in f] for f in RF]
+        V = np.vstack([V, RV])
+    return V, F
 
 
 def flat_solid(part):
@@ -621,4 +652,6 @@ def checks(part) -> list:
             out.append((why[0], f["id"], why[1]))
     for a, b in collisions(part):
         out.append(("collision", None, (a, b)))
+    for code, val in FT.hole_checks(part):
+        out.append((code, None, val))
     return out

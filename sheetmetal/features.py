@@ -1,0 +1,692 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Nicolas Marc and IngeTrazo contributors.
+"""Features added to a sheet part: holes and slots, welded gussets, pressed ribs,
+tabs and slots between two parts, the bill of sheets.
+
+Pure Python + numpy (no Qt).
+
+Stored in the part dict (JSON-safe):
+
+* ``holes``: ``[{"panel": pid, "c": [x, y], "d": Ø}]`` round holes, or
+  ``{"panel": pid, "c": [x, y], "w": .., "h": .., "a": angle}`` rectangular slots,
+  in the panel's own 2D frame (folded parts). Surface parts get their holes cut
+  into their faces at once.
+* ``ribs`` on a flange: ``[{"at": 0..1 along the bend, "w": width, "h": depth}]``.
+* ``tabs``: ``[{"edge": i, "s": along the edge from vertex i, "w": .., "h": ..}]``
+  on the base panel's edges.
+* ``role``: ``"gusset"`` for a welded gusset plate; ``uid``: a part's own id, used by
+  the tab-and-slot joints (``joints``: ``[{"with": uid, "edge": i}]``).
+"""
+from __future__ import annotations
+
+import copy
+import math
+import uuid
+
+import numpy as np
+
+HOLE_SEGMENTS = 32
+
+
+# --------------------------------------------------------------------------- polygons
+def area2(P) -> float:
+    P = np.asarray(P, float)
+    x, y = P[:, 0], P[:, 1]
+    return float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y)) / 2.0
+
+
+def inside(p, P) -> bool:
+    """Point in polygon (even-odd)."""
+    x, y = p; c = False; n = len(P)
+    for i in range(n):
+        x0, y0 = P[i]; x1, y1 = P[(i + 1) % n]
+        if (y0 > y) != (y1 > y):
+            if x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                c = not c
+    return c
+
+
+def dist_to_border(p, P) -> float:
+    p = np.asarray(p, float); best = 1e18; n = len(P)
+    for i in range(n):
+        a = np.asarray(P[i], float); b = np.asarray(P[(i + 1) % n], float)
+        d = b - a; L = float(d @ d)
+        s = 0.0 if L < 1e-30 else min(1.0, max(0.0, float((p - a) @ d) / L))
+        best = min(best, float(np.linalg.norm(a + s * d - p)))
+    return best
+
+
+def hole_outline(h, segments=HOLE_SEGMENTS):
+    """A hole's outline in its panel frame, clockwise (a hole in a CCW outer loop)."""
+    c = np.asarray(h["c"], float)
+    if "d" in h:
+        r = float(h["d"]) / 2.0
+        a = np.linspace(0, 2 * math.pi, segments, endpoint=False)
+        P = np.c_[c[0] + r * np.cos(a), c[1] + r * np.sin(a)]
+    else:
+        w, hh = float(h["w"]) / 2.0, float(h["h"]) / 2.0
+        ca, sa = math.cos(h.get("a", 0.0)), math.sin(h.get("a", 0.0))
+        R = np.array([[ca, -sa], [sa, ca]])
+        P = np.array([[-w, -hh], [w, -hh], [w, hh], [-w, hh]]) @ R.T + c
+    return P[::-1]
+
+
+def hole_radius(h) -> float:
+    """How far a hole reaches from its centre."""
+    if "d" in h:
+        return float(h["d"]) / 2.0
+    return math.hypot(float(h["w"]), float(h["h"])) / 2.0
+
+
+def _seg_cross(a, b, c, d) -> bool:
+    """Proper crossing of segments ab and cd (touching ends do not count)."""
+    def o(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    d1, d2, d3, d4 = o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d)
+    return (d1 * d2 < -1e-24) and (d3 * d4 < -1e-24)
+
+
+def _on_seg(q, a, b, eps=1e-12) -> bool:
+    d = b - a; L = float(d @ d)
+    if L < 1e-30:
+        return False
+    s = float((q - a) @ d) / L
+    if s <= 0 or s >= 1:
+        return False
+    return float(np.linalg.norm(a + s * d - q)) < eps * max(1.0, math.sqrt(L)) + 1e-12
+
+
+def triangulate(outer, holes=()):
+    """Triangles of a polygon with holes: ``(points (N, 2), [(i, j, k)])``, counter-clockwise.
+
+    ``outer`` counter-clockwise; each hole any way round. Holes are joined to the outer
+    loop by bridges, then ears are clipped. Every outer point is kept (the panel's
+    points are shared with its bends)."""
+    outer = [np.asarray(p, float) for p in outer]
+    if area2(outer) < 0:
+        outer = outer[::-1]
+    pts = list(outer)
+    ring = list(range(len(outer)))
+    hs = []
+    for H in holes:
+        H = [np.asarray(p, float) for p in H]
+        if area2(H) > 0:
+            H = H[::-1]
+        base = len(pts); pts += H
+        hs.append(list(range(base, base + len(H))))
+    hs.sort(key=lambda h: -max(pts[i][0] for i in h))
+    for h in hs:
+        m = max(range(len(h)), key=lambda k: pts[h[k]][0])
+        M = pts[h[m]]
+        edges = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+        for h2 in hs:
+            if h2 is not h:
+                edges += [(h2[i], h2[(i + 1) % len(h2)]) for i in range(len(h2))]
+        edges += [(h[i], h[(i + 1) % len(h)]) for i in range(len(h))]
+        best = None
+        for pos, vi in enumerate(ring):
+            P = pts[vi]
+            d = float(np.linalg.norm(P - M))
+            if best is not None and d >= best[0]:
+                continue
+            if any(_seg_cross(M, P, pts[a], pts[b]) for a, b in edges if vi not in (a, b) and h[m] not in (a, b)):
+                continue
+            if any(_on_seg(pts[q], M, P) for q in range(len(pts))
+                   if q != vi and q != h[m] and not np.allclose(pts[q], P) and not np.allclose(pts[q], M)):
+                continue
+            mid = (M + P) / 2
+            if not inside(mid, outer) or any(inside(mid, [pts[i] for i in h2]) for h2 in hs):
+                continue
+            best = (d, pos)
+        if best is None:
+            raise ValueError("hole cannot be joined to the outline")
+        pos = best[1]
+        loop = h[m:] + h[:m] + [h[m]]
+        ring = ring[:pos + 1] + loop + ring[pos:]
+    tris = []
+    V = list(ring)
+    guard = 0
+    while len(V) > 3 and guard < 100000:
+        guard += 1
+        n = len(V); cut = False
+        for i in range(n):
+            a, b, c = V[i - 1], V[i], V[(i + 1) % n]
+            A, B, C = pts[a], pts[b], pts[c]
+            cr = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])
+            if cr <= 1e-18:
+                continue
+            ok = True
+            for q in V:
+                if q in (a, b, c):
+                    continue
+                Q = pts[q]
+                if np.allclose(Q, A) or np.allclose(Q, B) or np.allclose(Q, C):
+                    continue
+                d1 = (B[0] - A[0]) * (Q[1] - A[1]) - (B[1] - A[1]) * (Q[0] - A[0])
+                d2 = (C[0] - B[0]) * (Q[1] - B[1]) - (C[1] - B[1]) * (Q[0] - B[0])
+                d3 = (A[0] - C[0]) * (Q[1] - C[1]) - (A[1] - C[1]) * (Q[0] - C[0])
+                if d1 >= -1e-18 and d2 >= -1e-18 and d3 >= -1e-18:
+                    ok = False; break
+            if ok:
+                tris.append((a, b, c)); del V[i]; cut = True
+                break
+        if not cut:                                    # only flat corners left
+            i = min(range(n), key=lambda i: abs(
+                (pts[V[i]][0] - pts[V[i - 1]][0]) * (pts[V[(i + 1) % n]][1] - pts[V[i - 1]][1])
+                - (pts[V[i]][1] - pts[V[i - 1]][1]) * (pts[V[(i + 1) % n]][0] - pts[V[i - 1]][0])))
+            a, b, c = V[i - 1], V[i], V[(i + 1) % n]
+            tris.append((a, b, c)); del V[i]
+    if len(V) == 3:
+        tris.append(tuple(V))
+    tris = [t for t in tris if abs(area2([pts[t[0]], pts[t[1]], pts[t[2]]])) > 1e-20]
+    return np.asarray(pts), tris
+
+
+# --------------------------------------------------------------------------- holes
+def new_uid() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def holes_of(part, pid):
+    return [h for h in part.get("holes", []) if int(h.get("panel", 0)) == pid]
+
+
+def row_of_holes(centre, axis, d, count=1, pitch=0.0):
+    """``count`` round holes Ø ``d`` on a line through ``centre`` along ``axis`` (2D)."""
+    c = np.asarray(centre, float); ax = np.asarray(axis, float)
+    ax = ax / max(np.linalg.norm(ax), 1e-18)
+    out = []
+    for i in range(int(count)):
+        s = (i - (count - 1) / 2.0) * float(pitch)
+        out.append((c + s * ax).tolist())
+    return [{"c": q, "d": float(d)} for q in out]
+
+
+def add_holes(part, pid, holes) -> dict:
+    p = copy.deepcopy(part)
+    p.setdefault("holes", [])
+    for h in holes:
+        h = dict(h); h["panel"] = int(pid); p["holes"].append(h)
+    return p
+
+
+def _fits(H, poly) -> bool:
+    """A hole outline wholly inside a panel outline."""
+    return all(inside(q, poly) and dist_to_border(q, poly) > 1e-9 for q in H)
+
+
+def _overlap2(H, K) -> bool:
+    if any(inside(q, K) for q in H) or any(inside(q, H) for q in K):
+        return True
+    n, m = len(H), len(K)
+    return any(_seg_cross(H[i], H[(i + 1) % n], K[j], K[(j + 1) % m]) for i in range(n) for j in range(m))
+
+
+def holes_fit(part, pid, new):
+    """Why the holes ``new`` cannot go on panel ``pid`` ("hole_edge", "hole_overlap"), or None."""
+    from . import model as M
+    pans, _b = M.panels(part)
+    pan = pans.get(pid)
+    if pan is None:
+        return "hole_edge"
+    old = [hole_outline(h, 16) for h in holes_of(part, pid)]
+    placed = []
+    for h in new:
+        H = hole_outline(h, 16)
+        if not _fits(H, pan.poly):
+            return "hole_edge"
+        if any(_overlap2(H, K) for K in old + placed):
+            return "hole_overlap"
+        placed.append(H)
+    return None
+
+
+def hole_checks(part):
+    """Holes outside their panel, crossing its border, overlapping, too near a bend:
+    ``[(code, value)]``."""
+    from . import model as M
+    if part.get("kind") != "folded" or not part.get("holes"):
+        return []
+    pans, bends = M.panels(part)
+    t = float(part["t"]); r = float(part["r"])
+    out = []
+    outl = [hole_outline(h, 16) for h in part["holes"]]
+    for k, h in enumerate(part["holes"]):
+        pan = pans.get(int(h.get("panel", 0)))
+        if pan is None:
+            out.append(("hole_lost", None)); continue
+        H = outl[k]
+        if not _fits(H, pan.poly):
+            out.append(("hole_edge", None)); continue
+        if any(j != k and int(o.get("panel", 0)) == pan.id and _overlap2(H, outl[j])
+               for j, o in enumerate(part["holes"])):
+            out.append(("hole_overlap", None)); continue
+        lines = []
+        if pan.flange is not None:
+            lines.append((pan.attach[0], pan.attach[1]))
+        for f in M.children(part, pan.id):
+            bd = bends[f["id"]]; lines.append((bd["a1"], bd["b1"]))
+        need = r + 2 * t
+        for a, b in lines:
+            if np.linalg.norm(b - a) < 1e-12:
+                continue
+            if min(dist_to_border(q, [a, b]) for q in H) < need - 1e-9:
+                out.append(("hole_bend", need)); break
+    return out
+
+
+# --------------------------------------------------------------------------- picking
+def ray_panel(part, O, D):
+    """Where a ray first meets a folded part's panels: ``(distance, pid, (x, y))`` or None."""
+    from . import model as M
+    O = np.asarray(O, float); D = np.asarray(D, float)
+    pans, _ = M.panels(part)
+    t = float(part["t"])
+    best = None
+    for pid, pan in pans.items():
+        den = float(D @ pan.N)
+        if abs(den) < 1e-12:
+            continue
+        for side in (t / 2, -t / 2, 0.0):
+            s = float((pan.O + side * pan.N - O) @ pan.N) / den
+            if s <= 0:
+                continue
+            q = O + s * D - pan.O
+            uv = (float(q @ pan.X), float(q @ pan.Y))
+            if inside(uv, pan.poly) and (best is None or s < best[0]):
+                best = (s, pid, uv)
+                break
+    return best
+
+
+def ray_surface(part, O, D):
+    """Where a ray meets a surface part: ``(distance, triangle index, point 3D)`` or None."""
+    O = np.asarray(O, float); D = np.asarray(D, float)
+    P = np.asarray(part["points"], float); best = None
+    for ti, (i, j, k) in enumerate(part["tris"]):
+        a, b, c = P[i], P[j], P[k]
+        e1, e2 = b - a, c - a
+        h = np.cross(D, e2); det = float(e1 @ h)
+        if abs(det) < 1e-18:
+            continue
+        f = 1.0 / det; s = O - a
+        u = f * float(s @ h)
+        if u < -1e-9 or u > 1 + 1e-9:
+            continue
+        q = np.cross(s, e1); v = f * float(D @ q)
+        if v < -1e-9 or u + v > 1 + 1e-9:
+            continue
+        dist = f * float(e2 @ q)
+        if dist > 0 and (best is None or dist < best[0]):
+            best = (dist, ti, O + dist * D)
+    return best
+
+
+# --------------------------------------------------------------------------- holes in a surface
+def _plane_region(P, tris, start, tol=1e-6):
+    """Triangles coplanar with ``start`` and joined to it by edges."""
+    def nrm(t):
+        a, b, c = P[t[0]], P[t[1]], P[t[2]]
+        n = np.cross(b - a, c - a); return n / max(np.linalg.norm(n), 1e-30)
+    n0 = nrm(tris[start]); p0 = P[tris[start][0]]
+    edge_tris = {}
+    for ti, t in enumerate(tris):
+        for k in range(3):
+            e = (min(t[k], t[(k + 1) % 3]), max(t[k], t[(k + 1) % 3]))
+            edge_tris.setdefault(e, []).append(ti)
+    size = float(np.ptp(P, axis=0).max()) or 1.0
+    seen = {start}; todo = [start]
+    while todo:
+        ti = todo.pop(); t = tris[ti]
+        for k in range(3):
+            e = (min(t[k], t[(k + 1) % 3]), max(t[k], t[(k + 1) % 3]))
+            for tj in edge_tris[e]:
+                if tj in seen:
+                    continue
+                n = nrm(tris[tj])
+                if abs(abs(float(n @ n0)) - 1.0) < 1e-9 and \
+                        all(abs(float((P[v] - p0) @ n0)) < tol * size for v in tris[tj]):
+                    seen.add(tj); todo.append(tj)
+    return sorted(seen), n0
+
+
+def cut_surface_holes(part, ti, holes2d_at):
+    """Cut holes in the flat face of a surface part that holds triangle ``ti``.
+
+    ``holes2d_at(origin, X, Y, border)`` returns hole outlines (lists of 2D points) in the
+    plane frame given (``border``: the face's outline in that frame). Returns the new part, or raises ValueError (hole across the face's border)."""
+    p = copy.deepcopy(part)
+    P = np.asarray(p["points"], float); tris = [tuple(t) for t in p["tris"]]
+    region, n0 = _plane_region(P, tris, ti)
+    a = P[tris[region[0]][0]]
+    X = P[tris[region[0]][1]] - a; X = X / np.linalg.norm(X)
+    Y = np.cross(n0, X)
+    # the region's border loops (edges used once), in vertex indices
+    count = {}
+    for r in region:
+        t = tris[r]
+        for k in range(3):
+            u_, v_ = t[k], t[(k + 1) % 3]
+            count.setdefault((min(u_, v_), max(u_, v_)), []).append((u_, v_))
+    nxt = {}
+    for uses in count.values():
+        if len(uses) == 1:
+            nxt[uses[0][0]] = uses[0][1]
+    loops = []; left = set(nxt)
+    while left:
+        s = left.pop(); lp = [s]; q = nxt[s]
+        while q != s:
+            lp.append(q); left.discard(q); q = nxt[q]
+        loops.append(lp)
+    uv = lambda i: np.array([float((P[i] - a) @ X), float((P[i] - a) @ Y)])  # noqa: E731
+    areas = [area2([uv(i) for i in lp]) for lp in loops]
+    o = int(np.argmax(np.abs(areas)))
+    outer = loops[o]; inner = [lp for k, lp in enumerate(loops) if k != o]
+    O2 = [uv(i) for i in outer]
+    flip = areas[o] < 0
+    new_holes = holes2d_at(a, X, Y, O2)
+    for H in new_holes:
+        for q in H:
+            if not inside(q, O2) or dist_to_border(q, O2) < 1e-6:
+                raise ValueError("hole_edge")
+    holes = [[uv(i) for i in lp] for lp in inner] + [list(H) for H in new_holes]
+    pts2, t2 = triangulate(O2[::-1] if flip else O2, holes)
+    # map the triangulation's points back to vertex indices (old ones kept, new ones added)
+    order = (outer[::-1] if flip else outer) + [i for lp in inner for i in lp]
+    idx = list(order)
+    for H in new_holes:
+        for q in H:
+            idx.append(len(P)); P = np.vstack([P, a + q[0] * X + q[1] * Y])
+    # triangulate() reorders hole points: match by position
+    lookup = {}
+    for k, i in enumerate(idx):
+        lookup[tuple(np.round(np.array([float((P[i] - a) @ X), float((P[i] - a) @ Y)]) / 1e-9).astype(np.int64))] = i
+    def vid(q):
+        return lookup[tuple(np.round(np.asarray(q) / 1e-9).astype(np.int64))]
+    want = 1.0 if float(np.cross(X, Y) @ n0) > 0 else -1.0
+    keep_sign = np.cross(P[tris[region[0]][1]] - P[tris[region[0]][0]],
+                         P[tris[region[0]][2]] - P[tris[region[0]][0]]) @ n0
+    new_t = []
+    for t in t2:
+        tri = [vid(pts2[k]) for k in t]
+        if keep_sign * want < 0:
+            tri = tri[::-1]
+        new_t.append(tuple(tri))
+    rest = [t for k, t in enumerate(tris) if k not in set(region)]
+    p["points"] = P.tolist(); p["tris"] = [list(t) for t in rest + new_t]
+    return p
+
+
+# --------------------------------------------------------------------------- welded gusset
+def gusset_profile(part, fid, leg_a, leg_b, clear=None):
+    """The gusset's outline in the bend's cross-section: 2D points ``(x along the parent's
+    outward direction, y along the side the flange folds to)``, origin on the bend start
+    (mid-surface). The corner is cut so the plate clears the inner radius."""
+    from . import model as M
+    f = M.flange_by_id(part, fid)
+    t = float(part["t"]); r = float(part["r"]); phi = abs(float(f["angle"]))
+    if phi < math.radians(20) or phi > math.radians(160):
+        raise ValueError("gusset_angle")
+    Rm = r + t / 2.0
+    C = np.array([0.0, Rm])
+    na = np.array([0.0, -1.0]); nb = np.array([math.sin(phi), -math.cos(phi)])
+    bis = (na + nb) / np.linalg.norm(na + nb)
+    P = C + bis * (r / math.cos(phi / 2.0))          # the inner skins' sharp corner
+    da = np.array([-1.0, 0.0])                         # back over the parent
+    db = np.array([math.cos(phi), math.sin(phi)])      # up the flange
+    c = r * math.tan(phi / 2.0) + t if clear is None else float(clear)
+    c = min(c, 0.45 * min(leg_a, leg_b))
+    # leg along the parent runs back from the bend; along the flange up from it
+    return [P + c * da, P + leg_a * da, P + leg_b * db, P + c * db]
+
+
+def gussets(part, fid, count=1, legs=None, t=None, name_part=None):
+    """Welded gusset plates in the corner of flange ``fid``'s bend: a list of plate parts
+    (``kind`` folded, no flange, ``role`` gusset), evenly spread along the bend."""
+    from . import model as M
+    from . import rules
+    pans, bends = M.panels(part)
+    bd = bends[fid]; par = pans[bd["parent"]]; f = M.flange_by_id(part, fid)
+    tg = float(t if t is not None else part["t"])
+    L = float(f["length"])
+    if legs is None:
+        legs = (0.7 * L, 0.7 * L)
+    prof = gusset_profile(part, fid, legs[0], legs[1])
+    A = par.world(bd["a1"]); B = par.world(bd["b1"])
+    e = (B - A); span = float(np.linalg.norm(e)); e = e / span
+    d3, n3, s = bd["d3"], bd["n3"], bd["s"]
+    out = []
+    count = max(1, int(count))
+    margin = min(span / 2, max(tg, 0.0))
+    for i in range(count):
+        at = (i + 0.5) / count
+        z = margin + at * (span - 2 * margin) if count > 1 else span / 2
+        O = A + e * z
+        u = d3; v = s * n3
+        poly = [(float(q[0]), float(q[1])) for q in prof]
+        g = M.new_plate(O, u, v, poly, t=tg, material=part.get("material", "steel"),
+                        r=part["r"], k=part.get("k"))
+        for key in ("k_mode", "k_table"):
+            if key in part:
+                g[key] = part[key]
+        g["role"] = "gusset"
+        g["uid"] = new_uid()
+        out.append(g)
+    _ = rules
+    return out
+
+
+# --------------------------------------------------------------------------- pressed rib
+def add_ribs(part, fid, count=1, w=None, h=None) -> dict:
+    """Pressed ribs across flange ``fid``'s bend (stiffening darts)."""
+    from . import model as M
+    p = copy.deepcopy(part)
+    f = M.flange_by_id(p, fid)
+    t = float(p["t"]); r = float(p["r"])
+    w = float(w if w is not None else max(6 * t, 0.008))
+    h = float(h if h is not None else r + 3 * t)
+    f["ribs"] = [{"at": (i + 0.5) / count, "w": w, "h": h} for i in range(int(count))]
+    return p
+
+
+def rib_solids(part):
+    """The ribs as small closed solids inside their bends: ``(verts (V, 3), faces)``.
+
+    A pressed rib pushes the bend's material into its corner: shown as a wedge that fills
+    the corner over the rib's width (its section is a triangle on the inner skin)."""
+    from . import model as M
+    pans, bends = M.panels(part)
+    V = []; F = []
+    t = float(part["t"]); r = float(part["r"])
+    for f in part.get("flanges", []):
+        if not f.get("ribs") or f["id"] not in bends:
+            continue
+        bd = bends[f["id"]]; par = pans[bd["parent"]]
+        phi = bd["phi"]; s = bd["s"]
+        A = par.world(bd["a1"]); B = par.world(bd["b1"])
+        e = B - A; span = float(np.linalg.norm(e)); e = e / span
+        Rm = r + t / 2.0
+        C = np.array([0.0, Rm])
+        ta = np.array([0.0, t / 2.0])                                   # inner arc start
+        tb = C + r * np.array([math.sin(phi), -math.cos(phi)])          # inner arc end
+        da = np.array([-1.0, 0.0]); db = np.array([math.cos(phi), math.sin(phi)])
+        for rb in f["ribs"]:
+            hh = float(rb["h"]); ww = float(rb["w"])
+            sec = [ta + da * (hh - r * math.tan(phi / 2)), tb + db * (hh - r * math.tan(phi / 2)),
+                   C + (r * 0.98) * np.array([math.sin(phi / 2), -math.cos(phi / 2)])]
+            # section 2D → 3D: x along d3, y along s·n3; the corner wedge side is the middle
+            z0 = float(rb["at"]) * span - ww / 2; z1 = z0 + ww
+            base = len(V)
+            for z in (z0, z1):
+                for q in sec:
+                    V.append(A + e * z + bd["d3"] * q[0] + s * bd["n3"] * q[1])
+            F += [[base, base + 1, base + 2], [base + 3, base + 5, base + 4],
+                  [base, base + 3, base + 4, base + 1], [base + 1, base + 4, base + 5, base + 2],
+                  [base + 2, base + 5, base + 3, base]]
+    if not V:
+        return np.zeros((0, 3)), []
+    V = np.asarray(V, float)
+    # outward faces: flip each wedge whose volume comes out negative
+    out = []
+    for w0 in range(0, len(F), 5):
+        fs = F[w0:w0 + 5]
+        vol = 0.0
+        for fc in fs:
+            for k in range(1, len(fc) - 1):
+                vol += float(np.dot(V[fc[0]], np.cross(V[fc[k]], V[fc[k + 1]])))
+        out += [fc[::-1] for fc in fs] if vol < 0 else fs
+    return V, out
+
+
+def rib_marks(part):
+    """Each rib in the flat pattern: ``(a, b)`` a short line across its bend zone."""
+    from . import model as M
+    pans, bends = M.panels(part)
+    out = []
+    for f in part.get("flanges", []):
+        if not f.get("ribs") or f["id"] not in bends:
+            continue
+        bd = bends[f["id"]]; par = pans[bd["parent"]]
+        A = par.flat(bd["a1"]); B = par.flat(bd["b1"])
+        off = bd["df"] * bd["ba"]
+        for rb in f["ribs"]:
+            c = A + (B - A) * float(rb["at"])
+            out.append((c - off * 0.5, c + off * 1.5))
+    return out
+
+
+# --------------------------------------------------------------------------- tabs and slots
+def contacts(part_a, part_b):
+    """Base edges of ``part_a`` standing on a panel of ``part_b``: ``[(edge, pid, ua, ub, length)]``
+    (``ua``, ``ub``: the edge's ends in that panel's frame)."""
+    from . import model as M
+    pa, _ = M.panels(part_a); pb, _ = M.panels(part_b)
+    ta, tb = float(part_a["t"]), float(part_b["t"])
+    base = pa[0]
+    out = []
+    for i in range(len(base.poly)):
+        if any(f["edge"] == i for f in M.children(part_a, 0)):
+            continue
+        a2, b2 = base.edge(i)
+        A = base.world(a2); B = base.world(b2)
+        best = None
+        for pid, pan in pb.items():
+            if abs(float(base.N @ pan.N)) > 0.2:                  # must stand across it
+                continue
+            da = float((A - pan.O) @ pan.N); db = float((B - pan.O) @ pan.N)
+            if abs(da - db) > 1e-4 or abs(abs(da) - tb / 2) > max(ta, tb) * 0.6 + 1e-5:
+                continue
+            ua = np.array([(A - pan.O) @ pan.X, (A - pan.O) @ pan.Y])
+            ub = np.array([(B - pan.O) @ pan.X, (B - pan.O) @ pan.Y])
+            if not (inside(ua, pan.poly) or dist_to_border(ua, pan.poly) < 1e-6) or \
+                    not (inside(ub, pan.poly) or dist_to_border(ub, pan.poly) < 1e-6):
+                continue
+            best = (i, pid, ua, ub, float(np.linalg.norm(B - A)))
+            break
+        if best is not None:
+            out.append(best)
+    return out
+
+
+def tab_joint(part_a, part_b, count=2, w=None, gap=0.0002):
+    """Tabs on the base edges of ``part_a`` that sit on a panel of ``part_b``, and the slots
+    for them in ``part_b``. Returns ``(new_a, new_b, info)``; raises ValueError."""
+    if part_a.get("kind") != "folded" or part_b.get("kind") != "folded":
+        raise ValueError("tabs_kind")
+    found = contacts(part_a, part_b)
+    if not found:
+        raise ValueError("no_contact")
+    ta, tb = float(part_a["t"]), float(part_b["t"])
+    na = copy.deepcopy(part_a); nb = copy.deepcopy(part_b)
+    na.setdefault("uid", new_uid()); nb.setdefault("uid", new_uid())
+    edges = {c[0] for c in found}
+    na["tabs"] = [t_ for t_ in na.get("tabs", []) if t_["edge"] not in edges]
+    nb["holes"] = [h for h in nb.get("holes", []) if h.get("joint") != na["uid"]]
+    na["joints"] = [j for j in na.get("joints", []) if j.get("edge") not in edges]
+    total = 0
+    for i, pid, ua, ub, ln in found:
+        ww = float(w if w is not None else max(min(ln / (2 * count + 1), 0.04), 3 * ta))
+        n = max(1, min(int(count), int(ln // (2 * ww)) or 1))
+        d = (ub - ua) / max(np.linalg.norm(ub - ua), 1e-18)
+        ang = math.atan2(d[1], d[0])
+        for k in range(n):
+            s = (k + 1) * ln / (n + 1)
+            na["tabs"].append({"edge": i, "s": s, "w": ww, "h": tb})
+            c = ua + d * s
+            nb["holes"].append({"panel": pid, "c": c.tolist(), "w": ww + 2 * gap, "h": ta + 2 * gap,
+                                "a": ang, "joint": na["uid"]})
+        na["joints"].append({"with": nb["uid"], "edge": i, "panel": pid})
+        total += n
+    return na, nb, {"count": total, "edges": len(found)}
+
+
+def tab_points(part, pan, i, a, b):
+    """Extra outline points for the tabs on edge ``i`` (from ``a`` to ``b``) of the base."""
+    if pan.id != 0:
+        return []
+    tabs = sorted([t for t in part.get("tabs", []) if t["edge"] == i], key=lambda t: t["s"])
+    if not tabs:
+        return []
+    e = (b - a) / np.linalg.norm(b - a); o = np.array([e[1], -e[0]])
+    out = []
+    for t in tabs:
+        s0 = float(t["s"]) - float(t["w"]) / 2; s1 = s0 + float(t["w"])
+        h = float(t["h"])
+        out += [a + e * s0, a + e * s0 + o * h, a + e * s1 + o * h, a + e * s1]
+    return out
+
+
+def joint_ok(part, other) -> bool:
+    """Does a tab joint still fit: each tabbed edge still sits on the partner's panel?"""
+    from . import model as M
+    if other is None:
+        return False
+    pa, _ = M.panels(part); pb, _ = M.panels(other)
+    tb = float(other["t"]); ta = float(part["t"])
+    for j in part.get("joints", []):
+        if j["with"] != other.get("uid"):
+            continue
+        pan = pb.get(j["panel"])
+        if pan is None:
+            return False
+        a2, b2 = pa[0].edge(j["edge"])
+        for q in (pa[0].world(a2), pa[0].world(b2)):
+            dd = float((q - pan.O) @ pan.N)
+            if abs(abs(dd) - tb / 2) > max(ta, tb) * 0.6 + 1e-5:
+                return False
+    return True
+
+
+# --------------------------------------------------------------------------- bill of sheets
+def bom_rows(items, report):
+    """Rows of the bill of sheets: ``items`` = ``[(name, part)]``, ``report(part)`` gives the
+    flat size, area and mass. Same parts (same kind, material, thickness and flat size)
+    are counted together."""
+    rows = {}
+    for name, part in items:
+        rp = report(part)
+        key = (part.get("kind"), part.get("material"), round(float(part["t"]), 6),
+               round(rp["size"][0], 5), round(rp["size"][1], 5), round(rp["area"], 7),
+               len(part.get("holes", [])), len(part.get("tabs", [])), part.get("role", ""))
+        if key in rows:
+            rows[key]["qty"] += 1
+            if name not in rows[key]["names"]:
+                rows[key]["names"].append(name)
+        else:
+            rows[key] = {"names": [name], "qty": 1, "kind": part.get("kind"),
+                         "role": part.get("role", ""), "material": part.get("material", "steel"),
+                         "t": float(part["t"]), "size": rp["size"], "area": rp["area"],
+                         "mass": rp["mass"], "bends": rp.get("bends", 0),
+                         "holes": len(part.get("holes", []))}
+    return list(rows.values())
+
+
+def longest_edge_dir(P):
+    """Direction (2D unit) of a polygon's longest edge: the way a row of holes runs."""
+    P = np.asarray(P, float); best = (0.0, np.array([1.0, 0.0]))
+    for i in range(len(P)):
+        d = P[(i + 1) % len(P)] - P[i]; ln = float(np.linalg.norm(d))
+        if ln > best[0]:
+            best = (ln, d / ln)
+    return best[1]
+

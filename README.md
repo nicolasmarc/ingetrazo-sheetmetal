@@ -28,11 +28,17 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 **Déplier / Replier** : la pièce s'affiche à plat dans le plan de sa base, lignes de pli en orange. Développé sur la fibre neutre (facteur K), cotes hors tout, surface, masse.
 
-**Export DXF du développé** (R12) : calques OUTLINE (contour), BEND (axes de pli), BEND_LIMIT (début / fin de pli), RULING (génératrices d'un lissage), TEXT (angle, sens, rayon de chaque pli), dans l'unité du document (`$INSUNITS`).
+**Perçages et lumières** : trous ronds ou lumières rectangulaires, seuls ou en ligne (nombre, entraxe), placés d'un clic sur une face plane (tôle pliée ou tôle faite de faces). Refusés s'ils débordent de la face ou se chevauchent ; signalés s'ils sont trop près d'un pli (r + 2 t).
+
+**Renforts** : goussets soudés (plaques triangulaires dans l'angle d'un pli, coin chanfreiné pour dégager le rayon ; chacun est une pièce avec son développé) et nervures embouties en travers d'un pli (montrées sur le modèle, repérées au développé, calque RIB ; la nervure étire un peu le métal, le développé garde le pli simple).
+
+**Assemblage** : tenons et mortaises entre deux pièces sélectionnées (les arêtes d'une pièce posées sur une face de l'autre reçoivent les tenons, la face les mortaises, avec un jeu) ; si une pièce bouge ensuite, le panneau le signale. Nomenclature des tôles en CSV (matière, épaisseur, développé, surface, masse ; pièces identiques comptées ensemble).
+
+**Export DXF du développé** (R12) : calques OUTLINE (contour), HOLE (perçages, lumières, mortaises), BEND (axes de pli), BRAKE (plis intérieurs : génératrices d'un lissage regroupées en plis de presse, facettes d'un cône), BEND_LIMIT (début / fin de pli), RULING (génératrices d'un lissage), RIB (nervures), TEXT (angle et sens — UP / DOWN vu du dessin — de chaque pli, rayon), dans l'unité du document (`$INSUNITS`).
 
 Unités : celles du document (mm, cm, m, in, ft). Langues : français, anglais, espagnol.
 
-Limites de la 0.2 : jonctions d'angle seulement entre deux bords à 90° pliés du même côté sur un angle droit ; collisions vérifiées entre panneaux, pas dans les plis ; la tôle s'exporte en STEP comme un maillage (faces exactes : prochaine étape, dans l'extension STEP).
+Limites de la 0.3 : perçages pas encore sur les lissages ; tenons seulement sur les arêtes de la tôle de base ; jonctions d'angle seulement entre deux bords à 90° pliés du même côté sur un angle droit ; collisions vérifiées entre panneaux, pas dans les plis ; la tôle s'exporte en STEP comme un maillage (faces exactes : prochaine étape, dans l'extension STEP).
 
 Demande IngeTrazo 0.6.6 ou plus récent.
 
@@ -62,11 +68,17 @@ Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thicknes
 
 **Unfold / Refold**: the part is shown flat in its base plane, bend lines in orange. Flat pattern on the neutral fibre (K-factor), overall size, area, mass.
 
-**Flat pattern DXF export** (R12): layers OUTLINE, BEND (bend centre lines), BEND_LIMIT, RULING (a loft's rulings), TEXT (angle, direction, radius of each bend), in the document's unit (`$INSUNITS`).
+**Holes and slots**: round holes or rectangular slots, alone or in a row (count, pitch), placed with a click on a flat face (folded parts and parts made from faces). Refused when they cross the face's border or overlap; flagged when too near a bend (r + 2 t).
+
+**Reinforcement**: welded gussets (triangular plates in a bend's corner, corner cut to clear the radius; each is a part with its own flat pattern) and pressed ribs across a bend (shown on the model, marked on the flat pattern, RIB layer; the rib stretches the metal a little, the flat pattern keeps the plain bend).
+
+**Assembly**: tabs and slots between two selected parts (the edges of one part resting on a face of the other get the tabs, the face the slots, with a clearance); if a part moves afterwards, the panel says so. Bill of sheets as CSV (material, thickness, flat size, area, mass; same parts counted together).
+
+**Flat pattern DXF export** (R12): layers OUTLINE, HOLE (holes, slots), BEND (bend centre lines), BRAKE (inner bends: a loft's rulings gathered into press-brake lines, a cone's facets), BEND_LIMIT, RULING (a loft's rulings), RIB (pressed ribs), TEXT (angle and direction — UP / DOWN as drawn — of each bend, radius), in the document's unit (`$INSUNITS`).
 
 Units: the document's (mm, cm, m, in, ft). Languages: English, French, Spanish.
 
-Limits of 0.2: corner joints only between two 90° flanges folded the same way on a square corner; collisions checked between panels, not inside bends; the sheet exports to STEP as a mesh (exact faces: next step, in the STEP extension).
+Limits of 0.3: no holes on lofts yet; tabs only on the base plate's edges; corner joints only between two 90° flanges folded the same way on a square corner; collisions checked between panels, not inside bends; the sheet exports to STEP as a mesh (exact faces: next step, in the STEP extension).
 
 Needs IngeTrazo 0.6.6 or newer.
 

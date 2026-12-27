@@ -374,3 +374,72 @@ def test_parts_follow_the_hosts_move_and_rotate(win):
     assert ui.LO.report(ui.part_of(loft))["size"] == pytest.approx(rep0["size"], rel=1e-6)
     ys = [v.position.y() for v in plate.mesh.vertices]
     assert max(ys) < -0.7                                           # the plate stayed moved
+
+
+def _click_at(app, vp, pos):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    for t, b in ((QEvent.MouseButtonPress, Qt.LeftButton), (QEvent.MouseButtonRelease, Qt.NoButton)):
+        QApplication.sendEvent(vp, QMouseEvent(t, QPointF(*pos), vp.mapToGlobal(QPointF(*pos)),
+                                               Qt.LeftButton, b, Qt.NoModifier))
+        _pump(app, 0.02)
+
+
+def test_holes_gussets_ribs_tabs_and_bill(win, tmp_path):
+    app, w = win
+    import csv
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    part = ui.part_of(g)
+    p2, fid = ui.M.add_flange(part, 0, 1, math.pi / 2, 0.06)
+    tool.commit(g, p2); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    # a row of 3 holes, by a real click in the middle of the base plate
+    panel.hd.set_metres(0.012); panel.hn.setValue(3); panel.hp.set_metres(0.05)
+    panel.arm("hole")
+    b = ui.part_of(g)["base"]
+    centre = np.asarray(b["origin"]) + 0.15 * np.asarray(b["u"]) + 0.1 * np.asarray(b["v"])
+    pos = tool.px([centre])[0][0]
+    _click_at(app, vp, pos)
+    holes = ui.part_of(g).get("holes", [])
+    assert len(holes) == 3 and tool.mode is None
+    # gussets: click on the flange
+    pans, _b = ui.M.panels(ui.part_of(g))
+    fl = pans[fid]
+    on_flange = fl.world(np.array([0.1, 0.04]))
+    panel.gn.setValue(2)
+    panel.arm("gusset")
+    gs = panel.pick(on_flange + fl.N * 1.0, -fl.N)
+    assert len(gs) == 2 and all(ui.part_of(x)["role"] == "gusset" for x in gs)
+    # ribs on the same bend
+    panel.rn.setValue(3)
+    panel.arm("rib")
+    panel.pick(on_flange + fl.N * 1.0, -fl.N)
+    assert len(ui.M.flange_by_id(ui.part_of(g), fid)["ribs"]) == 3
+    # tabs and slots between one gusset and the part
+    vp.scene.selection.clear(); vp.scene.selection.add(gs[0]); vp.scene.selection.add(g)
+    assert panel.make_tabs() is not None
+    ga = ui.part_of(gs[0]); gb = ui.part_of(g)
+    assert len(ga["tabs"]) == 4 and len(gb["holes"]) == 3 + 4
+    assert not panel.joint_problems(ga)
+    # the bill of sheets counts the two gussets? one has tabs, so it differs: 3 rows
+    vp.scene.selection.clear()
+    path = panel.export_bom(str(tmp_path / "bom.csv"))
+    rows = list(csv.reader(open(path, encoding="utf-8-sig"), delimiter=";"))
+    assert rows[0][0] == "Pièce" and len([r for r in rows[1:] if r and r[0] and not r[0].startswith("Masse")]) == 3
+    # DXF of the part: holes and slots on their layer, ribs marked
+    vp.scene.selection.add(g)
+    out = panel.export_dxf(str(tmp_path / "bac.dxf"))
+    txt = open(out, encoding="cp1252").read()
+    assert txt.count("\nHOLE\n") > 7 and "NERVURE" in txt
+    # undo takes the tabs and slots off in one step
+    vp.history.undo(); _pump(app, 0.05)
+    assert len(ui.part_of(g)["holes"]) == 3 and not ui.part_of(gs[0]).get("tabs")
+    # moving the gusset away breaks the joint: it says so
+    vp.history.redo(); _pump(app, 0.05)
+    from PySide6.QtGui import QVector3D as V
+    from core.history import MoveGroupCommand
+    vp.history.execute(MoveGroupCommand(gs[0], V(0.0, 0.0, 0.05))); _pump(app, 0.05)
+    assert panel.joint_problems(ui.part_of(gs[0]))

@@ -684,3 +684,75 @@ def report(part) -> dict:
     return {"size": (max(best), min(best)), "area": area,
             "mass": area * t * rules.material(part.get("material", "steel"))["density"],
             "stretch": stretch(part), "seam": seam, "folds": len(folds)}
+
+
+def ruling_bends(part):
+    """The bend at each inner ruling of the flat pattern: ``[(s, angle rad, up)]``.
+
+    ``up``: the next facet rises towards whoever looks at the flat pattern as drawn."""
+    A, B, seq, _f = rulings(part)
+    fa, fb = unfold(part)
+    out = []
+
+    def tri3(s):
+        (i0, j0), (i1, j1) = seq[s], seq[s + 1]
+        if i1 != i0:
+            return [A[i0], B[j0], A[i1]], [fa[s], fb[s], fa[s + 1]]
+        return [A[i0], B[j0], B[j1]], [fa[s], fb[s], fb[s + 1]]
+
+    def normal(s):
+        P, Q = tri3(s)
+        n = np.cross(P[1] - P[0], P[2] - P[0])
+        ln = np.linalg.norm(n)
+        if ln < 1e-18:
+            return None, P
+        a2 = (Q[1][0] - Q[0][0]) * (Q[2][1] - Q[0][1]) - (Q[1][1] - Q[0][1]) * (Q[2][0] - Q[0][0])
+        return n / ln * (1.0 if a2 >= 0 else -1.0), P
+
+    for s in range(1, len(seq) - 1):
+        n1, _P1 = normal(s - 1); n2, P2 = normal(s)
+        if n1 is None or n2 is None:
+            continue
+        ang = math.acos(max(-1.0, min(1.0, float(n1 @ n2))))
+        if ang < math.radians(0.01):
+            continue
+        third = P2[2]
+        up = float((third - A[seq[s][0]]) @ n1) > 0
+        out.append((s, ang, up))
+    return out
+
+
+def brake_lines(part, step_deg=0.0):
+    """Press-brake lines: the ruling bends gathered so each line takes about ``step_deg``
+    (0: one line per ruling). ``[(s, angle rad, up)]`` with ``s`` the ruling to bend on."""
+    bends = ruling_bends(part)
+    if step_deg <= 0:
+        return bends
+    step = math.radians(step_deg)
+    out = []; group = []
+
+    def close():
+        if not group:
+            return
+        tot = sum(a for _s, a, _u in group)
+        half = tot / 2; acc = 0.0; at = group[-1][0]
+        for s_, a_, _u in group:
+            acc += a_
+            if acc >= half - 1e-12:
+                at = s_; break
+        out.append((at, tot, group[0][2]))
+        group.clear()
+
+    last = None
+    for s_, a_, u_ in bends:
+        if group and (u_ != group[0][2] or (last is not None and s_ != last + 1)):
+            close()
+        cur = sum(a for _s, a, _u in group)
+        if group and cur + a_ - step > step - cur:         # nearer the step without this one
+            close()
+        group.append((s_, a_, u_)); last = s_
+        if sum(a for _s, a, _u in group) >= step - 1e-9:
+            close()
+    close()
+    return out
+
