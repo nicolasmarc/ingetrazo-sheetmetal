@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4 — not released
+
+FR : ourlets (plat, ouvert, goutte d'eau) et décrochements (hauteur, longueur après, angle) d'un clic près d'un bord libre, avec aperçu ; bord sur arête de pli (flèches bleues près du bout du côté d'un bord, il démarre après le pli) ; ouïes et emboutis ronds ou rectangulaires en ligne, en relief sur le modèle, empreinte et taille au développé (calque FORM), avec aperçu et cotes aux bords. Chaque bord peut avoir son propre rayon (les ourlets), écrit au DXF.
+
+EN: hems (flat, open, teardrop) and jogs (offset, length after, angle) with a click near a free edge, with a preview; flange on the edge of a bend (blue arrows near the far end of a flange's side, it starts past the bend); louvres and round or rectangular embosses in a row, raised on the model, footprint and size in the flat pattern (FORM layer), with a preview and distances to the sides. A flange may have its own radius (hems), written in the DXF.
+
 ## 0.3.3 — not released
 
 FR : Maj enfoncée sur une flèche bleue : tous les côtés libres de la face se plient d'un coup. Tenons et mortaises : aperçu avant d'appliquer (il suit les réglages), et quand la mortaise tomberait sur le bord de l'autre pièce (plaque posée à fleur au pied d'une autre), elle devient une encoche ouverte dans ce bord au lieu de disparaître. Charnière entre deux plaques bord à bord : charnons roulés autour d'une broche (Ø, longueur, jeu entre charnons, jeu autour, côté), alternés, dégagements chez l'autre plaque, charnons déroulés au développé ; aperçu puis clic.

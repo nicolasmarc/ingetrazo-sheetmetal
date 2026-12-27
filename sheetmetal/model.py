@@ -115,8 +115,9 @@ def _edge_frames(panel, i):
 
 
 def flange_geometry(part, parent, f):
-    """Where a flange's bend starts and its panel frame (3D and flat)."""
-    t, r = float(part["t"]), float(part["r"])
+    """Where a flange's bend starts and its panel frame (3D and flat). A flange may have
+    its own inner radius ``r`` (a hem)."""
+    t, r = float(part["t"]), float(f.get("r", part["r"]))
     k = rules.k_factor(part)
     a, b, e2, e3, d3, ef, df = _edge_frames(parent, f["edge"])
     a1 = a + e2 * float(f.get("ia", 0.0))
@@ -173,6 +174,18 @@ def free_edges(part, pid):
     taken = {f["edge"] for f in children(part, pid)}
     first = 1 if pid != 0 else 0
     return [i for i in range(first, n) if i not in taken]
+
+
+def add_flange_auto(part, pid, edge, angle, length) -> tuple[dict, int]:
+    """:func:`add_flange`, and on a flange's side edge (a flange on the edge of a bend) the
+    new flange starts past the bend it stands by, so the two bends do not meet."""
+    p, fid = add_flange(part, pid, edge, angle, length)
+    if pid != 0 and edge in (1, 3):
+        f = flange_by_id(p, fid)
+        par = flange_by_id(p, pid)
+        clear = float(par.get("r", p["r"])) + float(p["t"])
+        f["ia" if edge == 1 else "ib"] = clear
+    return p, fid
 
 
 def add_flange(part, pid, edge, angle, length) -> tuple[dict, int]:
@@ -518,7 +531,7 @@ def solid(part):
         return flat_solid(part)
     vt, loops = mid_pieces(part)
     V, F = thicken(vt.pos, vt.nrm, loops, t)
-    for RV, RF in (FT.rib_solids(part), FT.hinge_solids(part)):
+    for RV, RF in (FT.rib_solids(part), FT.hinge_solids(part), FT.form_solids(part)):
         if len(RV):
             F = F + [[i + len(V) for i in f] for f in RF]
             V = np.vstack([V, RV])
@@ -641,11 +654,13 @@ def checks(part) -> list:
     if float(part["r"]) < rules.min_radius(part) - 1e-12:
         out.append(("radius_min", None, rules.min_radius(part)))
     for f in part["flanges"]:
-        if float(f["length"]) < rules.min_flange(part) - 1e-12:
+        special = f.get("kind") in ("hem", "jog")
+        if not special and float(f["length"]) < rules.min_flange(part) - 1e-12:
             out.append(("flange_min", f["id"], rules.min_flange(part)))
-        _a, why = rules.clamp_angle(float(f["angle"]))
-        if why:
-            out.append((why[0], f["id"], why[1]))
+        if not special:
+            _a, why = rules.clamp_angle(float(f["angle"]))
+            if why:
+                out.append((why[0], f["id"], why[1]))
     for a, b in collisions(part):
         out.append(("collision", None, (a, b)))
     for code, val in FT.hole_checks(part):

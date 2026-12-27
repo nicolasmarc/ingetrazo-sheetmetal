@@ -1073,3 +1073,155 @@ def hinge_tubes(part):
             out.append((axis + e * s0, axis + e * s1, float(hg["ri"]) + t, e, n, o))
     return out
 
+
+# --------------------------------------------------------------------------- hem, jog
+def nearest_free_edge(part, pid, uv):
+    """The free edge of panel ``pid`` nearest the point ``uv`` (its frame), or None."""
+    from . import model as M
+    pans, _b = M.panels(part)
+    pan = pans[pid]
+    best = None
+    for i in M.free_edges(part, pid):
+        a, b = pan.edge(i)
+        d = dist_to_border(uv, [a, b])
+        if best is None or d < best[0]:
+            best = (d, i)
+    return None if best is None else best[1]
+
+
+HEM_KINDS = ("flat", "open", "teardrop")
+
+
+def add_hem(part, pid, edge, kind="flat", length=None, gap=None, side=1.0):
+    """A hem on a free edge: the edge folded back flat on the sheet (``flat``), with a gap
+    (``open``), or round into a teardrop. Returns ``(part, fid)``."""
+    from . import model as M
+    t = float(part["t"])
+    L = float(length if length is not None else max(4 * t, 0.006))
+    if kind == "flat":
+        r = 0.1 * t
+        ang = math.pi
+    elif kind == "open":
+        r = max(float(gap if gap is not None else t) / 2.0, 0.1 * t)
+        ang = math.pi
+    else:
+        r = max(float(gap if gap is not None else 2 * t) / 2.0, 0.25 * t)
+        if 2 * r >= L:
+            raise ValueError("hem_short")
+        ang = math.pi + math.asin(2 * r / L)          # leans back until it touches the sheet
+    p, fid = M.add_flange_auto(part, pid, edge, float(side) * ang, L)
+    f = M.flange_by_id(p, fid)
+    f["kind"] = "hem"; f["hem"] = kind; f["r"] = r
+    return p, fid
+
+
+def add_jog(part, pid, edge, offset, length, angle=math.pi / 2, side=1.0):
+    """A jog: two bends close together, the edge carried ``offset`` (between mid-surfaces)
+    to one side then on, parallel, for ``length``. Returns ``(part, fid of the last flat)``."""
+    from . import model as M
+    t = float(part["t"]); r = float(part["r"]); Rm = r + t / 2.0
+    th = float(angle)
+    rise = 2 * Rm * (1 - math.cos(th))
+    mid = (float(offset) - rise) / math.sin(th)
+    if mid < 0.1 * t:
+        raise ValueError("jog_small")
+    p, f1 = M.add_flange_auto(part, pid, edge, float(side) * th, mid)
+    M.flange_by_id(p, f1)["kind"] = "jog"
+    p, f2 = M.add_flange(p, f1, 2, -float(side) * th, float(length))
+    return p, f2
+
+
+def min_jog(part, angle=math.pi / 2):
+    t = float(part["t"]); Rm = float(part["r"]) + t / 2.0
+    return 2 * Rm * (1 - math.cos(angle)) + 0.1 * t * math.sin(angle)
+
+
+# --------------------------------------------------------------------------- louvres, embosses
+FORM_KINDS = ("louvre", "emboss_round", "emboss_rect")
+
+
+def form_outline(fm, segments=24):
+    """The tool's footprint on the sheet (counter-clockwise, panel frame)."""
+    c = np.asarray(fm["c"], float)
+    ca, sa = math.cos(fm.get("a", 0.0)), math.sin(fm.get("a", 0.0))
+    R = np.array([[ca, -sa], [sa, ca]])
+    if fm["kind"] == "emboss_round":
+        r = float(fm["w"]) / 2
+        a = np.linspace(0, 2 * math.pi, segments, endpoint=False)
+        return np.c_[c[0] + r * np.cos(a), c[1] + r * np.sin(a)]
+    w, l = float(fm["w"]) / 2, float(fm["l"]) / 2
+    return np.array([[-w, -l], [w, -l], [w, l], [-w, l]]) @ R.T + c
+
+
+def forms_fit(part, pid, new):
+    """Why louvres or embosses cannot go there, or None."""
+    from . import model as M
+    pans, bends = M.panels(part)
+    pan = pans.get(pid)
+    if pan is None:
+        return "hole_edge"
+    t = float(part["t"])
+    others = [hole_outline(h, 16) for h in holes_of(part, pid)] + \
+        [form_outline(f) for f in part.get("forms", []) if int(f["panel"]) == pid]
+    placed = []
+    for fm in new:
+        H = form_outline(fm)
+        if not _fits(H, pan.poly) or min(dist_to_border(q, pan.poly) for q in H) < 2 * t:
+            return "form_edge"
+        if any(_overlap2(H, K) for K in others + placed):
+            return "hole_overlap"
+        placed.append(H)
+    return None
+
+
+def form_solids(part):
+    """The louvres and embosses raised on their faces (shown on the model)."""
+    from . import model as M
+    if not part.get("forms"):
+        return np.zeros((0, 3)), []
+    pans, _b = M.panels(part)
+    t = float(part["t"])
+    V = []; F = []
+
+    def add(vs, fs):
+        base = len(V); VV = np.asarray(vs)
+        vol = 0.0
+        for fc in fs:
+            for q in range(1, len(fc) - 1):
+                vol += float(np.dot(VV[fc[0]], np.cross(VV[fc[q]], VV[fc[q + 1]])))
+        V.extend(vs)
+        F.extend([[base + i for i in (fc[::-1] if vol < 0 else fc)] for fc in fs])
+
+    for fm in part["forms"]:
+        pan = pans.get(int(fm["panel"]))
+        if pan is None:
+            continue
+        side = float(fm.get("side", 1.0))
+        lift = pan.N * side
+        skin = lambda q: pan.world(q) + lift * (t / 2) * 0.98          # noqa: E731
+        h = float(fm["h"])
+        if fm["kind"] == "louvre":
+            B = [skin(q) for q in form_outline(fm)]          # rear edge: corners 0, 1 (along -l)
+            T2 = B[2] + lift * h; T3 = B[3] + lift * h
+            vs = B + [T2, T3]
+            fs = [[0, 3, 2, 1], [2, 3, 5, 4], [0, 1, 4, 5], [1, 2, 4], [0, 5, 3]]
+            add(vs, fs)
+            continue
+        bot = form_outline(fm)
+        c = np.asarray(fm["c"], float)
+        shrink = [c + (q - c) * max(0.2, 1 - h / max(np.linalg.norm(q - c), 1e-9)) for q in bot]
+        n = len(bot)
+        vs = [skin(q) for q in bot] + [skin(q) + lift * h for q in shrink]
+        fs = [list(range(n))[::-1], list(range(n, 2 * n))]
+        fs += [[k, (k + 1) % n, n + (k + 1) % n, n + k] for k in range(n)]
+        add(vs, fs)
+    return np.asarray(V, float), F
+
+
+def form_label(fm, fmt):
+    if fm["kind"] == "louvre":
+        return f"LOUVRE {fmt(fm['w'])}x{fmt(fm['l'])} H{fmt(fm['h'])}"
+    if fm["kind"] == "emboss_round":
+        return f"EMBOSS %%c{fmt(fm['w'])} H{fmt(fm['h'])}"
+    return f"EMBOSS {fmt(fm['w'])}x{fmt(fm['l'])} H{fmt(fm['h'])}"
+

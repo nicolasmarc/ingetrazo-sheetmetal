@@ -30,6 +30,8 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 **Perçages et lumières** : trous ronds ou lumières rectangulaires, seuls ou en ligne (nombre, entraxe), placés d'un clic sur une face plane (tôle pliée ou tôle faite de faces) ou sur un lissage (ancrés sur la tôle, ils suivent ses déplacements). Refusés s'ils débordent de la face ou se chevauchent ; signalés s'ils sont trop près d'un pli (r + 2 t).
 
+**Bords** : ourlets plat, ouvert ou goutte d'eau ; décrochements ; bord sur arête de pli. **Formage** : ouïes et emboutis (calque FORM au développé).
+
 **Renforts** : goussets soudés (plaques triangulaires dans l'angle d'un pli, coin chanfreiné pour dégager le rayon ; chacun est une pièce avec son développé) et nervures embouties en travers d'un pli (montrées sur le modèle, repérées au développé, calque RIB ; la nervure étire un peu le métal, le développé garde le pli simple).
 
 **Assemblage** : tenons et mortaises entre deux pièces sélectionnées (les arêtes d'une pièce posées sur une face de l'autre reçoivent les tenons, la face les mortaises, avec un jeu) ; si une pièce bouge ensuite, le panneau le signale. Charnière entre deux plaques bord à bord (charnons roulés autour d'une broche, alternés, déroulés au développé). Tenons à fleur du bord de l'autre pièce : encoches ouvertes. Aperçu avant d'appliquer. Nomenclature des tôles en CSV (matière, épaisseur, développé, surface, masse ; pièces identiques comptées ensemble).
@@ -69,6 +71,8 @@ Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thicknes
 **Unfold / Refold**: the part is shown flat in its base plane, bend lines in orange. Flat pattern on the neutral fibre (K-factor), overall size, area, mass.
 
 **Holes and slots**: round holes or rectangular slots, alone or in a row (count, pitch), placed with a click on a flat face (folded parts and parts made from faces) or on a loft (anchored on the sheet, they follow it when it moves). Refused when they cross the face's border or overlap; flagged when too near a bend (r + 2 t).
+
+**Edges**: flat, open or teardrop hems; jogs; flange on the edge of a bend. **Forming**: louvres and embosses (FORM layer in the flat pattern).
 
 **Reinforcement**: welded gussets (triangular plates in a bend's corner, corner cut to clear the radius; each is a part with its own flat pattern) and pressed ribs across a bend (shown on the model, marked on the flat pattern, RIB layer; the rib stretches the metal a little, the flat pattern keeps the plain bend).
 

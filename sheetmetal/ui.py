@@ -410,6 +410,11 @@ class Tool:
                     d = o2[0] * pan.X + o2[1] * pan.Y
                     out.append({"kind": "side", "pid": pid, "edge": i, "end": "a" if i == 1 else "b",
                                 "o": self.world(g, mid), "dir": self.world_dir(g, d), "color": "#e0b000"})
+                    far = pan.world(a + (b - a) * (0.8 if i == 1 else 0.2))      # near the far end
+                    Nn = self.world_dir(g, pan.N)
+                    for sg in (1.0, -1.0):
+                        out.append({"kind": "fold", "pid": pid, "edge": i, "o": self.world(g, far),
+                                    "dir": Nn * sg, "sign": sg, "color": "#2f7de1"})
                     continue
                 mid = pan.world((a + b) / 2)
                 e2 = (b - a) / np.linalg.norm(b - a); o2 = np.array([e2[1], -e2[0]])
@@ -433,6 +438,8 @@ class Tool:
         out.append({"kind": "scale", "pid": 0, "o": self.world(g, base.world(poly[far])),
                     "dir": self.world_dir(g, d3), "dist": dist, "color": "#2b8a3e"})
         for fid, bd in bends.items():
+            if M.flange_by_id(part, fid).get("kind") == "hem":
+                continue                                     # a hem keeps its own angle
             par = pans[bd["parent"]]
             midE = par.world((bd["a1"] + bd["b1"]) / 2)
             ph = bd["phi"] / 2
@@ -561,7 +568,7 @@ class Tool:
             edges = M.free_edges(part, h["pid"]) if h.get("all") else [h["edge"]]
             p = part
             for e in edges:
-                p, _fid = M.add_flange(p, h["pid"], e, h["sign"] * math.pi / 2, L)
+                p, _fid = M.add_flange_auto(p, h["pid"], e, h["sign"] * math.pi / 2, L)
             return p, L, why
         if h["kind"] == "side":
             lo = rules.min_flange(part)
@@ -990,6 +997,8 @@ class Tool:
             return T("A hole crosses its face's border")
         if code == "hole_overlap":
             return T("Two holes overlap")
+        if code == "form_edge":
+            return T("A tool crosses the face's border or comes within two thicknesses of it")
         if code == "hole_lost":
             return T("A hole lost its face (the flange was removed)")
         if code == "hole_bend":
@@ -1300,6 +1309,56 @@ def make_panel(app):
                                       "the metal a little, so it is not exactly developable."))
             f.addRow(self.btn_rib)
 
+            # edges: hem, jog
+            g, f = self._section(T("Edges"), "edges", QFormLayout, False); lay.addWidget(g)
+            self.hem_kind = QComboBox()
+            for k_, lab in (("flat", T("Flat hem")), ("open", T("Open hem")), ("teardrop", T("Teardrop hem"))):
+                self.hem_kind.addItem(lab, k_)
+            self.hem_len = L(0.01, 0.001, 1.0)
+            self.hem_gap = L(0.002, 0.0, 0.05)
+            self.hem_gap.setToolTip(T("Open hem: the gap inside. Teardrop: the inside Ø of the round."))
+            f.addRow(T("Hem"), self.hem_kind)
+            f.addRow(T("Hem length"), self.hem_len)
+            f.addRow(T("Gap / round Ø"), self.hem_gap)
+            self.btn_hem = QPushButton(icon("hem"), T("Hem: click near a free edge"))
+            f.addRow(self.btn_hem)
+            self.jog_off = L(0.01, 0.0005, 1.0); self.jog_len = L(0.03, 0.001, 10.0)
+            self.jog_ang = QDoubleSpinBox(); self.jog_ang.setRange(10.0, 90.0); self.jog_ang.setValue(90.0)
+            self.jog_ang.setSuffix("°"); self.jog_ang.setDecimals(1)
+            f.addRow(T("Jog offset"), self.jog_off)
+            f.addRow(T("Length after the jog"), self.jog_len)
+            f.addRow(T("Jog angle"), self.jog_ang)
+            self.btn_jog = QPushButton(icon("jog"), T("Jog: click near a free edge"))
+            self.btn_jog.setToolTip(T("Two bends close together: the edge steps aside by the offset "
+                                      "(between mid-surfaces), then goes on parallel."))
+            f.addRow(self.btn_jog)
+            self.edge_flip = QCheckBox(T("To the other side"))
+            f.addRow(self.edge_flip)
+            tip = QLabel(T("A flange on the edge of a bend: the blue arrows near the far end of a "
+                           "flange's side; it starts past the bend."))
+            tip.setWordWrap(True); tip.setStyleSheet("color:#555"); f.addRow(tip)
+
+            # forming: louvres, embosses
+            g, f = self._section(T("Forming"), "forming", QFormLayout, False); lay.addWidget(g)
+            self.fm_kind = QComboBox()
+            for k_, lab in (("louvre", T("Louvre")), ("emboss_round", T("Round emboss")),
+                            ("emboss_rect", T("Rectangular emboss"))):
+                self.fm_kind.addItem(lab, k_)
+            self.fm_w = L(0.04, 0.002, 2.0); self.fm_l = L(0.01, 0.002, 2.0); self.fm_h = L(0.004, 0.0005, 0.1)
+            self.fm_n = QSpinBox(); self.fm_n.setRange(1, 200); self.fm_n.setValue(3)
+            self.fm_p = L(0.02, 0.0, 10.0)
+            f.addRow(T("Tool"), self.fm_kind)
+            f.addRow(T("Length or Ø"), self.fm_w)
+            f.addRow(T("Width"), self.fm_l)
+            f.addRow(T("Height"), self.fm_h)
+            f.addRow(T("Count in a row"), self.fm_n)
+            f.addRow(T("Pitch"), self.fm_p)
+            self.btn_form = QPushButton(icon("louvre"), T("Place: click on a flat face of the part"))
+            self.btn_form.setToolTip(T("Shown raised on the model; in the flat pattern each tool's footprint "
+                                       "and size on the FORM layer (a press tool, not a cut)."))
+            self.btn_form_clear = QPushButton(T("Remove the louvres and embosses of the selected part"))
+            f.addRow(self.btn_form); f.addRow(self.btn_form_clear)
+
             # assembly
             g, f = self._section(T("Assembly"), "assembly", QFormLayout, False); lay.addWidget(g)
             self.tw = L(0.0, 0.0, 1.0)
@@ -1373,6 +1432,10 @@ def make_panel(app):
             self.btn_rib.clicked.connect(lambda *_a: self.arm("rib"))
             self.btn_tabs.clicked.connect(lambda *_a: self.arm("tabs"))
             self.btn_hinge.clicked.connect(lambda *_a: self.arm("hinge"))
+            self.btn_hem.clicked.connect(lambda *_a: self.arm("hem"))
+            self.btn_jog.clicked.connect(lambda *_a: self.arm("jog"))
+            self.btn_form.clicked.connect(lambda *_a: self.arm("form"))
+            self.btn_form_clear.clicked.connect(lambda *_a: self.clear_forms())
             self.btn_bom.clicked.connect(lambda *_a: self.export_bom())
             self.btn_flat.clicked.connect(lambda: self.set_flat(True))
             self.btn_fold.clicked.connect(lambda: self.set_flat(False))
@@ -1929,7 +1992,10 @@ def make_panel(app):
                 return
             self.tool.mode = mode
             self.tool.ghost = None
-            msg = {"hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
+            msg = {"hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
+                   "jog": T("Click near a free edge: it gets the jog (Esc: cancel)."),
+                   "form": T("Click on a flat face of a folded part to place the tools (Esc: cancel)."),
+                   "hole": T("Click on a flat face of a sheet part to place the holes (Esc: cancel)."),
                    "gusset": T("Click on a flange: its bend gets the gussets (Esc: cancel)."),
                    "rib": T("Click on a flange: its bend gets the ribs (Esc: cancel).")}[mode]
             self.info.setText("<b>" + msg + "</b>")
@@ -2036,6 +2102,25 @@ def make_panel(app):
                 return (plan["a"], plan["b"])
             if mode == "hole":
                 return self.place_holes(O, D)
+            if mode in ("hem", "jog"):
+                plan = self._plan_edge(O, D, mode)
+                if plan is None or plan.get("why"):
+                    self._say(plan["why"] if plan else T("Click near a free edge of a folded part."))
+                    return None
+                self.tool.commit(plan["group"], plan["new"]); self.refresh()
+                return plan["group"]
+            if mode == "form":
+                plan = self._plan_forms(O, D)
+                if plan is None:
+                    self._say(T("Click on a flat face of a folded part."))
+                    return None
+                if plan["why"]:
+                    self._say(Tool.reason_text((plan["why"], None)))
+                    return None
+                new = copy.deepcopy(plan["part"])
+                new["forms"] = list(new.get("forms", [])) + plan["forms"]
+                self.tool.commit(plan["group"], new); self.refresh()
+                return plan["group"]
             if mode in ("gusset", "rib"):
                 hit = self._hit(O, D, ("folded",))
                 if hit is None or hit[2][1] == 0:
@@ -2170,6 +2255,81 @@ def make_panel(app):
             self.refresh()
             return g
 
+        def _plan_edge(self, O, D, mode):
+            """A hem or jog on the free edge nearest the click: the new part and its preview."""
+            hit = self._hit(O, D, ("folded",))
+            if hit is None:
+                return None
+            g, part, h = hit
+            pid, uv = h[1], h[2]
+            edge = FT.nearest_free_edge(part, pid, uv)
+            if edge is None:
+                return {"group": g, "why": T("That face has no free edge left."), "lines": [], "text": ""}
+            side = -1.0 if self.edge_flip.isChecked() else 1.0
+            out = {"group": g, "why": None}
+            try:
+                if mode == "hem":
+                    new, fid = FT.add_hem(part, pid, edge, self.hem_kind.currentData(), self.hem_len.metres(),
+                                          self.hem_gap.metres(), side)
+                    names = {"flat": T("Flat hem"), "open": T("Open hem"), "teardrop": T("Teardrop hem")}
+                    out["text"] = names[self.hem_kind.currentData()] + " · " + fmt_len(self.hem_len.metres())
+                    new_ids = [fid]
+                else:
+                    ang = math.radians(self.jog_ang.value())
+                    new, fid = FT.add_jog(part, pid, edge, self.jog_off.metres(), self.jog_len.metres(), ang, side)
+                    out["text"] = T("Jog {o} · then {l}", o=fmt_len(self.jog_off.metres()),
+                                    l=fmt_len(self.jog_len.metres()))
+                    new_ids = [f["id"] for f in new["flanges"] if f["id"] not in {x["id"] for x in part["flanges"]}]
+            except ValueError as ex:
+                why = {"hem_short": T("The hem is too short for its round."),
+                       "jog_small": T("The jog's offset must be at least {v}", v=fmt_len(
+                           FT.min_jog(part, math.radians(self.jog_ang.value()))))}.get(str(ex), str(ex))
+                pans, _b = M.panels(part)
+                a2, b2 = pans[pid].edge(edge)
+                out.update(why=why, text=T("Jog") if mode == "jog" else T("Hem"),
+                           lines=[[pans[pid].world(a2), pans[pid].world(b2)]])
+                return out
+            pans, _b = M.panels(new)
+            out["lines"] = [[pans[i].world(q) for q in pans[i].poly] for i in new_ids]
+            out["new"] = new
+            return out
+
+        def _plan_forms(self, O, D):
+            hit = self._hit(O, D, ("folded",))
+            if hit is None:
+                return None
+            g, part, h = hit
+            pid = h[1]
+            pans, _b = M.panels(part); pan = pans[pid]
+            ax = (1.0, 0.0) if pid != 0 else tuple(FT.longest_edge_dir(pan.poly))
+            c, dist = self._snap_row(pan, h[2], ax)
+            kind = self.fm_kind.currentData()
+            side = 1.0 if float(np.asarray(D) @ pan.N) < 0 else -1.0
+            forms = []
+            for q in FT.row_of_holes(tuple(c), ax, 1.0, self.fm_n.value(), self.fm_p.metres()):
+                w_ = self.fm_w.metres()
+                forms.append({"panel": pid, "c": q["c"], "kind": kind, "w": w_,
+                              "l": w_ if kind == "emboss_round" else self.fm_l.metres(),
+                              "h": self.fm_h.metres(), "a": math.atan2(ax[1], ax[0]), "side": side})
+            why = FT.forms_fit(part, pid, forms)
+            lift = pan.N * side * (float(part["t"]) / 2 + 1e-4)
+            lines = [[pan.world(q) + lift for q in FT.form_outline(fm)] for fm in forms]
+            names = {"louvre": T("Louvre"), "emboss_round": T("Round emboss"), "emboss_rect": T("Rectangular emboss")}
+            text = names[kind] + f" ×{len(forms)}\n" + "← {a}  → {b}   ↓ {c}  ↑ {d}".format(
+                a=fmt_len(dist[0]), b=fmt_len(dist[1]), c=fmt_len(dist[2]), d=fmt_len(dist[3]))
+            return {"group": g, "part": part, "forms": forms, "why": why, "lines": lines, "text": text}
+
+        def clear_forms(self):
+            items = []
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("forms"):
+                    p = copy.deepcopy(part); p["forms"] = []
+                    items.append((g, p))
+            if items:
+                self.tool.commit_many(items)
+            self.refresh()
+
         def ghost(self, O, D):
             """The preview under the cursor while a placing mode is armed."""
             mode = self.tool.mode
@@ -2183,6 +2343,18 @@ def make_panel(app):
                 if plan["why"]:
                     text += "\n" + Tool.reason_text((plan["why"], None))
                 return {"lines": plan["lines"], "ok": plan["why"] is None, "text": text}
+            if mode in ("hem", "jog"):
+                plan = self._plan_edge(O, D, mode)
+                if plan is None:
+                    return None
+                return {"lines": plan["lines"], "ok": not plan.get("why"),
+                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""), "fill": True}
+            if mode == "form":
+                plan = self._plan_forms(O, D)
+                if plan is None:
+                    return None
+                txt = plan["text"] + ("\n" + Tool.reason_text((plan["why"], None)) if plan["why"] else "")
+                return {"lines": plan["lines"], "ok": plan["why"] is None, "text": txt}
             hit = self._hit(O, D, ("folded",))
             if hit is None:
                 return None
@@ -2436,6 +2608,11 @@ def make_panel(app):
                         lines.append(T("{n} pressed ribs", n=ribs))
                     if part.get("tabs"):
                         lines.append(T("{n} tabs", n=len(part["tabs"])))
+                    if part.get("forms"):
+                        lines.append(T("{n} louvres or embosses", n=len(part["forms"])))
+                    hems = sum(1 for f in part["flanges"] if f.get("kind") == "hem")
+                    if hems:
+                        lines.append(T("{n} hems", n=hems))
                     if part.get("hinges"):
                         lines.append(T("{n} knuckles", n=sum(len(h["own"]) for h in part["hinges"])))
                     for txt in self.joint_problems(part):

@@ -4,7 +4,7 @@
 
 Layers: ``OUTLINE`` (the cut outline, closed polylines), ``HOLE`` (holes and slots inside it),
 ``BEND`` (bend centre lines), ``BRAKE`` (a loft's press-brake lines, when gathered),
-``RIB`` (pressed ribs),
+``RIB`` (pressed ribs), ``FORM`` (louvre and emboss tool footprints, with their size),
 ``BEND_LIMIT`` (where each bend starts and ends), ``RULING`` (a loft's straight lines,
 for rolling), ``TEXT`` (each bend's angle and direction). Coordinates are in the
 document's unit, which ``$INSUNITS`` names: metric units as they are, inch forms in
@@ -76,7 +76,7 @@ def _clean(poly, eps=1e-9):
     return out
 
 
-KEYS = ("outline", "hole", "bend", "brake", "limit", "ruling", "rib", "text")
+KEYS = ("outline", "hole", "form", "bend", "brake", "limit", "ruling", "rib", "text")
 
 
 def _empty():
@@ -174,6 +174,17 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
     for a, b in FT.rib_marks(part):
         out["rib"].append((a, b))
         _label(a, b, max(t * 2.0, 0.0025), labels.get("rib", "RIB"), out)
+    if part.get("forms"):
+        pans, _bd = M.panels(part)
+        fmt = lambda v: f"{float(v) * per_metre:.4g}"                       # noqa: E731
+        for fm in part["forms"]:
+            pan = pans.get(int(fm["panel"]))
+            if pan is None:
+                continue
+            Q = [pan.flat(q) for q in FT.form_outline(fm)]
+            out["form"].append(Q)
+            c = np.mean(Q, axis=0)
+            out["text"].append((c, max(t * 2.0, 0.0025), FT.form_label(fm, fmt), 0.0))
     for fid, a, b, kind in lines:
         if kind == "centre":
             out["bend"].append((a, b))
@@ -182,7 +193,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             ang = math.degrees(math.atan2(d[1], d[0]))
             if ang > 90 or ang < -90:
                 ang += 180
-            txt = bend_text(f["angle"], f["angle"] > 0, labels) + f" R{part['r'] * per_metre:.4g}"
+            txt = bend_text(f["angle"], f["angle"] > 0, labels) + f" R{float(f.get('r', part['r'])) * per_metre:.4g}"
             out["text"].append(((a + b) / 2, max(t * 2.5, 0.003), txt, ang))
         else:
             out["limit"].append((a, b))
@@ -193,7 +204,7 @@ def _shift(dr, dx, dy):
     """A copy of a drawing moved by (dx, dy)."""
     d = np.array([dx, dy])
     out = _empty()
-    for k in ("outline", "hole"):
+    for k in ("outline", "hole", "form"):
         out[k] = [[np.asarray(p) + d for p in poly] for poly in dr[k]]
     for k in ("bend", "brake", "limit", "ruling", "rib"):
         out[k] = [(np.asarray(a) + d, np.asarray(b) + d) for a, b in dr[k]]
@@ -259,8 +270,9 @@ def _write(dr, unit) -> str:
     w(9, "$INSUNITS"); w(70, INSUNITS[unit])
     w(9, "$MEASUREMENT"); w(70, 0 if unit in ("in", "ft") else 1)
     w(0, "ENDSEC")
-    w(0, "SECTION"); w(2, "TABLES"); w(0, "TABLE"); w(2, "LAYER"); w(70, 8)
+    w(0, "SECTION"); w(2, "TABLES"); w(0, "TABLE"); w(2, "LAYER"); w(70, 9)
     for name, color, ltype in (("OUTLINE", 7, "CONTINUOUS"), ("HOLE", 4, "CONTINUOUS"),
+                               ("FORM", 3, "CONTINUOUS"),
                                ("BEND", 1, "CONTINUOUS"), ("BRAKE", 6, "CONTINUOUS"),
                                ("RIB", 2, "CONTINUOUS"),
                                ("BEND_LIMIT", 8, "CONTINUOUS"), ("RULING", 8, "CONTINUOUS"),
@@ -268,7 +280,7 @@ def _write(dr, unit) -> str:
         w(0, "LAYER"); w(2, name); w(70, 0); w(62, color); w(6, ltype)
     w(0, "ENDTAB"); w(0, "ENDSEC")
     w(0, "SECTION"); w(2, "ENTITIES")
-    for layer, key in (("OUTLINE", "outline"), ("HOLE", "hole")):
+    for layer, key in (("OUTLINE", "outline"), ("HOLE", "hole"), ("FORM", "form")):
         for poly in dr[key]:
             w(0, "POLYLINE"); w(8, layer); w(66, 1); w(70, 1)
             w(10, "0.0"); w(20, "0.0"); w(30, "0.0")

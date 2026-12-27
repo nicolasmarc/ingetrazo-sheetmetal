@@ -580,3 +580,38 @@ def test_tab_and_hinge_previews_then_click_and_shift_folds_all(win):
     assert len(p["flanges"]) == 4 and all(f["length"] == pytest.approx(0.04) for f in p["flanges"])
     p1, _L, _w = tool.apply(part, h, 0.04)
     assert len(p1["flanges"]) == 1
+
+
+def test_hem_jog_and_louvres_with_previews(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    b = ui.part_of(g)["base"]
+    O = np.asarray(b["origin"]); u = np.asarray(b["u"]); v = np.asarray(b["v"])
+    near_edge0 = O + 0.15 * u + 0.01 * v                    # by the edge v = 0
+    down = np.array([0.0, 0.0, -1.0])
+    panel.arm("hem")
+    gh = panel.ghost(near_edge0 + [0, 0, 1], down)
+    assert gh["ok"] and len(gh["lines"]) == 1 and len(ui.part_of(g)["flanges"]) == 0
+    panel.pick(near_edge0 + [0, 0, 1], down)
+    assert ui.M.flange_by_id(ui.part_of(g), ui.part_of(g)["flanges"][0]["id"]).get("kind") == "hem"
+    near_edge2 = O + 0.15 * u + 0.19 * v
+    panel.jog_off.set_metres(0.002)                          # too small: red, with the reason
+    panel.arm("jog")
+    gh = panel.ghost(near_edge2 + [0, 0, 1], down)
+    assert not gh["ok"]
+    panel.jog_off.set_metres(0.015)
+    gh = panel.ghost(near_edge2 + [0, 0, 1], down)
+    assert gh["ok"] and len(gh["lines"]) == 2
+    panel.pick(near_edge2 + [0, 0, 1], down)
+    assert len(ui.part_of(g)["flanges"]) == 3
+    panel.fm_kind.setCurrentIndex(0); panel.fm_n.setValue(3); panel.fm_p.set_metres(0.06)
+    panel.arm("form")
+    gh = panel.ghost(O + 0.15 * u + 0.1 * v + [0, 0, 1], down)
+    assert gh["ok"] and len(gh["lines"]) == 3
+    panel.pick(O + 0.15 * u + 0.1 * v + [0, 0, 1], down)
+    assert len(ui.part_of(g)["forms"]) == 3
+    vp.scene.selection.clear(); vp.scene.selection.add(g)
+    panel.refresh()
+    assert "ouïes" in panel.info.text() or "louvres" in panel.info.text()

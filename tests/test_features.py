@@ -269,3 +269,59 @@ def test_hinge_between_two_plates():
     assert flat_w == pytest.approx(0.1 + hg["run"] + FT.curl_length(h1, hg), rel=1e-6)
     with pytest.raises(ValueError):
         FT.hinge_plan(p1, M.rectangle(0.2, 0.1, origin=(0, 0.3, 0.05)))
+
+
+@pytest.mark.parametrize("kind", FT.HEM_KINDS)
+def test_hems(kind):
+    p = M.rectangle(0.3, 0.2, t=0.002)
+    q, fid = FT.add_hem(p, 0, 0, kind, 0.01, 0.002)
+    assert _closed(*M.solid(q)) and _closed(*M.solid(dict(q, flat=True)))
+    assert M.checks(q) == []
+    f = M.flange_by_id(q, fid)
+    from sheetmetal import rules
+    k = rules.k_factor(q)
+    want = 0.2 + rules.bend_allowance(f["angle"], f["r"], 0.002, k) + 0.01
+    assert M.flat_report(q)["size"][1] == pytest.approx(want, rel=1e-9)
+    pans, _b = M.panels(q)
+    if kind == "teardrop":                                     # the lip comes back to the sheet
+        tip = pans[fid].world(np.array([0.15, 0.01]))
+        assert tip[2] == pytest.approx(0.002, abs=2e-4)        # flange mid one thickness up
+    else:
+        assert abs(pans[fid].N @ pans[0].N) == pytest.approx(1.0)
+
+
+def test_jog_offsets_the_edge():
+    p = M.rectangle(0.3, 0.2, t=0.002)
+    q, f2 = FT.add_jog(p, 0, 0, 0.01, 0.03)
+    pans, _b = M.panels(q)
+    assert pans[f2].N @ pans[0].N == pytest.approx(1.0) or pans[f2].Y @ pans[0].N == pytest.approx(0.0, abs=1e-9)
+    end = pans[f2].world(np.array([0.15, 0.03]))
+    assert end[2] == pytest.approx(0.01, abs=1e-9)
+    assert _closed(*M.solid(q)) and M.checks(q) == []
+    with pytest.raises(ValueError):
+        FT.add_jog(p, 0, 0, 0.001, 0.03)
+
+
+def test_flange_on_the_edge_of_a_bend_starts_past_it():
+    p = M.rectangle(0.3, 0.2, t=0.002)
+    q, f1 = M.add_flange(p, 0, 0, math.pi / 2, 0.05)
+    q, f2 = M.add_flange_auto(q, f1, 1, math.pi / 2, 0.04)
+    assert M.flange_by_id(q, f2)["ia"] == pytest.approx(q["r"] + q["t"])
+    assert _closed(*M.solid(q)) and M.checks(q) == []
+
+
+def test_louvres_and_embosses():
+    p = M.rectangle(0.3, 0.2, t=0.002)
+    fm = [{"panel": 0, "c": [0.1, 0.1], "kind": "louvre", "w": 0.04, "l": 0.01, "h": 0.004, "a": 0},
+          {"panel": 0, "c": [0.2, 0.1], "kind": "emboss_round", "w": 0.03, "l": 0.03, "h": 0.003},
+          {"panel": 0, "c": [0.2, 0.16], "kind": "emboss_rect", "w": 0.04, "l": 0.02, "h": 0.003}]
+    assert FT.forms_fit(p, 0, fm) is None
+    q = dict(p, forms=fm)
+    V, F = M.solid(q); V0, F0 = M.solid(p)
+    assert _closed(V, F) and _vol(V, F) > _vol(V0, F0)
+    assert M.flat_report(q)["area"] == pytest.approx(M.flat_report(p)["area"])
+    d = dxf.flat_drawing(q)
+    assert len(d["form"]) == 3 and any(x[2].startswith("LOUVRE 40x10") for x in d["text"])
+    assert "\nFORM\n" in dxf.dxf_text(q)
+    assert FT.forms_fit(q, 0, [dict(fm[0])]) == "hole_overlap"
+    assert FT.forms_fit(p, 0, [dict(fm[0], c=[0.005, 0.1])]) == "form_edge"
