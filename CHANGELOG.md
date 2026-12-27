@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9 — not released
+
+FR : une pièce de tôle déplacée ou tournée avec les outils d'IngeTrazo garde sa place quand on la déplie, la replie ou la modifie (avant, elle revenait là où elle avait été créée, et plusieurs développés se superposaient). Chaque pièce garde 4 points témoins ; un déplacement rigide est reporté sur ses paramètres.
+
+EN: a sheet part moved or turned with IngeTrazo's own tools keeps its place when unfolded, refolded or edited (before, it jumped back to where it was made, and several flat patterns piled up). Each part keeps 4 witness points; a rigid motion is carried into its parameters.
+
 ## 0.2.8 — not released
 
 FR : Lissage tôle entre deux courbes OUVERTES sélectionnées (polyligne, arc, lignes) : chaque courbe est fermée par sa corde, la tôle est construite par plans d'appui puis les pas sur les cordes sont retirés (exact : une demi-trémie = la moitié de la trémie entière) ; sinon génératrices choisies pas à pas (tangentes coplanaires). Une courbe tracée à l'envers est retournée. Un contour fermé avec une courbe ouverte est refusé avec un message.

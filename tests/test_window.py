@@ -2,6 +2,7 @@
 
 Needs an IngeTrazo source tree: INGETRAZO=/path/to/ingetrazo (skipped otherwise)."""
 import math
+import numpy as np
 import os
 import shutil
 import sys
@@ -349,3 +350,27 @@ def test_loft_between_two_open_curves(win):
     assert len(m.edges) == n0 - 19                         # the two curves are used up
     vp.history.undo(); _pump(app, 0.1)
     assert len(m.edges) == n0
+
+
+def test_parts_follow_the_hosts_move_and_rotate(win):
+    app, w = win
+    from PySide6.QtGui import QVector3D as V
+    from core.history import MoveGroupCommand, RotateGroupCommand
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.selection.clear()
+    loft = panel.create_loft(); _pump(app, 0.05)
+    vp.scene.selection.clear()
+    plate = panel.create_plate(); _pump(app, 0.05)
+    rep0 = ui.LO.report(ui.part_of(loft))
+    vp.history.execute(MoveGroupCommand(loft, V(1.5, 0.0, 0.0)))
+    vp.history.execute(RotateGroupCommand(loft, V(1.5, 0, 0), V(0, 0, 1), 30.0))
+    vp.history.execute(MoveGroupCommand(plate, V(0.0, -1.0, 0.0)))
+    _pump(app, 0.05)
+    c_before = np.mean([[v.position.x(), v.position.y()] for v in loft.mesh.vertices], axis=0)
+    vp.scene.selection.clear(); vp.scene.selection.add(loft); vp.scene.selection.add(plate)
+    panel.set_flat(True); panel.set_flat(False); _pump(app, 0.05)
+    c_after = np.mean([[v.position.x(), v.position.y()] for v in loft.mesh.vertices], axis=0)
+    assert np.allclose(c_before, c_after, atol=1e-4)                # it did not jump back
+    assert ui.LO.report(ui.part_of(loft))["size"] == pytest.approx(rep0["size"], rel=1e-6)
+    ys = [v.position.y() for v in plate.mesh.vertices]
+    assert max(ys) < -0.7                                           # the plate stayed moved

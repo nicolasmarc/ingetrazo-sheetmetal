@@ -144,11 +144,97 @@ def build_mesh(part):
     return mesh_of(V, F)
 
 
-def part_of(group):
+def is_sheet(group) -> bool:
     ext = getattr(group, "ext", None)
-    if isinstance(ext, dict) and isinstance(ext.get(KEY), dict):
-        return ext[KEY]
-    return None
+    return isinstance(ext, dict) and isinstance(ext.get(KEY), dict)
+
+
+def part_of(group):
+    """The group's sheet part, where the group now is: when the host's Move or Rotate tool
+    carried the group (its vertices) since the part was built, the part follows."""
+    if not is_sheet(group):
+        return None
+    return follow(group, group.ext[KEY])
+
+
+def ref_of(mesh):
+    """Four well-spread vertices of a freshly built mesh (indices and positions), to see
+    later whether the host moved or turned the group."""
+    vs = mesh.vertices
+    n = len(vs)
+    if n < 4:
+        return None
+    P = np.array([[v.position.x(), v.position.y(), v.position.z()] for v in vs]) \
+        if hasattr(vs[0], "position") else None
+    if P is None:
+        return None
+    i0 = 0
+    i1 = int(np.argmax(np.linalg.norm(P - P[i0], axis=1)))
+    d = P[i1] - P[i0]; d = d / max(np.linalg.norm(d), 1e-18)
+    w = P - P[i0]; off = w - np.outer(w @ d, d)
+    i2 = int(np.argmax(np.linalg.norm(off, axis=1)))
+    nrm = np.cross(d, P[i2] - P[i0]); nrm = nrm / max(np.linalg.norm(nrm), 1e-18)
+    i3 = int(np.argmax(np.abs((P - P[i0]) @ nrm)))
+    idx = [i0, i1, i2, i3]
+    return {"n": n, "idx": idx, "pts": P[idx].tolist()}
+
+
+def _kabsch(X, Y):
+    """Rotation R and shift t with R·X + t ≈ Y (rows are points); and the largest miss."""
+    cx, cy = X.mean(0), Y.mean(0)
+    H = (X - cx).T @ (Y - cy)
+    U, _S, Vt = np.linalg.svd(H)
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    R = Vt.T @ D @ U.T
+    t = cy - R @ cx
+    miss = float(np.max(np.linalg.norm((X @ R.T + t) - Y, axis=1)))
+    return R, t, miss
+
+
+def follow(group, part):
+    ref = part.get("_ref")
+    if not ref:
+        return part
+    vs = getattr(group.mesh, "vertices", [])
+    if len(vs) != ref["n"]:
+        return part
+    try:
+        Y = np.array([[vs[i].position.x(), vs[i].position.y(), vs[i].position.z()] for i in ref["idx"]])
+    except Exception:                                        # noqa: BLE001
+        return part
+    X = np.asarray(ref["pts"], float)
+    if float(np.max(np.linalg.norm(X - Y, axis=1))) < 1e-7:
+        return part
+    R, t, miss = _kabsch(X, Y)
+    size = max(float(np.ptp(X, axis=0).max()), 1e-9)
+    if miss > 1e-5 * size + 1e-7:
+        return part                                          # not a rigid move: leave it
+    return transform_part(part, R, t)
+
+
+def transform_part(part, R, t):
+    """A copy of ``part`` moved by the rigid motion x → R·x + t."""
+    p = copy.deepcopy(part)
+    R = np.asarray(R, float); t = np.asarray(t, float)
+    P = lambda q: (R @ np.asarray(q, float) + t).tolist()          # noqa: E731
+    D = lambda q: (R @ np.asarray(q, float)).tolist()              # noqa: E731
+    kind = p.get("kind")
+    if kind == "folded":
+        b = p["base"]
+        b["origin"] = P(b["origin"]); b["u"] = D(b["u"]); b["v"] = D(b["v"])
+    elif kind == "surface":
+        p["points"] = [P(q) for q in p["points"]]
+    elif kind == "loft":
+        if "bottom3" not in p:                              # parametric: becomes drawn outlines
+            A, _nA, B, _nB = LO.sections(p)
+            A = np.delete(A, 0, axis=0)                      # the seam point goes...
+            p["bottom3"] = A.tolist(); p["top3"] = B.tolist()
+            p["seam"] = len(A) - 1                           # ...its edge is now the last one
+        p["bottom3"] = [P(q) for q in p["bottom3"]]
+        p["top3"] = [P(q) for q in p["top3"]]
+        p["origin"] = P(p.get("origin", (0, 0, 0)))
+    p.pop("_ref", None)
+    return p
 
 
 def make_edit_command(group, part):
@@ -158,8 +244,9 @@ def make_edit_command(group, part):
     class SheetEdit(Command):
         def __init__(self):
             self.group = group
-            self.new_ext = dict(group.ext or {}); self.new_ext[KEY] = copy.deepcopy(part)
             self.new_mesh = build_mesh(part)
+            stored = copy.deepcopy(part); stored["_ref"] = ref_of(self.new_mesh)
+            self.new_ext = dict(group.ext or {}); self.new_ext[KEY] = stored
             self.old_ext = group.ext; self.old_mesh = group.mesh
 
         def do(self, scene):
@@ -175,8 +262,10 @@ def make_edit_command(group, part):
 
 def new_group(part, name):
     from core.group import Group
-    g = Group(mesh=build_mesh(part), name=name)
-    g.ext = {KEY: copy.deepcopy(part)}
+    mesh = build_mesh(part)
+    g = Group(mesh=mesh, name=name)
+    stored = copy.deepcopy(part); stored["_ref"] = ref_of(mesh)
+    g.ext = {KEY: stored}
     g.material = {"color": STEEL_COLOR}
     return g
 
@@ -208,7 +297,7 @@ class Tool:
             sel = list(self.vp.scene.selection)
         except Exception:                                    # noqa: BLE001
             return None
-        groups = [g for g in sel if part_of(g) is not None]
+        groups = [g for g in sel if is_sheet(g)]
         if len(groups) == 1 and len(sel) == 1:
             return groups[0]
         if self.drag is not None:
@@ -221,7 +310,7 @@ class Tool:
             sel = list(self.vp.scene.selection)
         except Exception:                                    # noqa: BLE001
             return []
-        out = [g for g in sel if part_of(g) is not None]
+        out = [g for g in sel if is_sheet(g)]
         if not out and self.group() is not None:
             out = [self.group()]
         return out
