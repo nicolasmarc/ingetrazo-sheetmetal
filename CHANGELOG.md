@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7 — not released
+
+FR : case « Un fichier DXF par pièce » (mémorisée) : avec plusieurs pièces sélectionnées, un DXF pour chacune dans le dossier choisi, au nom de la pièce (numéroté si le nom existe déjà).
+
+EN: "One DXF file per part" box (remembered): with several parts selected, a DXF for each in the folder chosen, named after the part (numbered when the name is taken).
+
 ## 0.2.6 — not released
 
 FR : plusieurs pièces de tôle sélectionnées : Déplier / Replier les traitent toutes (une seule annulation) et « Exporter le développé (DXF)… » les met toutes dans un seul DXF, côte à côte, chaque développé nommé dessous ; le panneau liste leurs tailles. DXF écrit en ANSI 1252 (accents des noms conservés).

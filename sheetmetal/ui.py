@@ -1031,6 +1031,13 @@ def make_panel(app):
             self.btn_dxf = QPushButton(icon("unfold"), T("Export the flat pattern (DXF)…"))
             gl.addWidget(self.btn_dxf)
             self.btn_dxf.clicked.connect(lambda *_a: self.export_dxf())
+            from PySide6.QtCore import QSettings as _QS
+            self.dxf_each = QCheckBox(T("One DXF file per part"))
+            self.dxf_each.setToolTip(T("With several parts selected: a file for each, in the folder "
+                                       "you choose, named after the part."))
+            self.dxf_each.setChecked(str(_QS().value("sheetmetal/dxf_each", "false")).lower() in ("true", "1"))
+            self.dxf_each.toggled.connect(lambda on: _QS().setValue("sheetmetal/dxf_each", bool(on)))
+            gl.addWidget(self.dxf_each)
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -1483,9 +1490,11 @@ def make_panel(app):
                 self.info.setText("<span style='color:#c0392b'>"
                                   + T("Select one or more sheet parts first.") + "</span>")
                 return None
+            import os
+            import re
+            if len(groups) > 1 and self.dxf_each.isChecked():
+                return self._export_each(groups, path)
             if not isinstance(path, str) or not path:
-                import os
-                import re
                 from PySide6.QtCore import QSettings
                 from PySide6.QtWidgets import QFileDialog
                 folder = QSettings().value("sheetmetal/dxf_dir", "") or ""
@@ -1520,6 +1529,48 @@ def make_panel(app):
             dxf.save(path, text)
             self.info.setText(self.info.text() + "<br>" + T("Saved: {p} ({n} flat patterns)", p=path, n=len(groups)))
             return path
+
+        def _start_folder(self):
+            import os
+            from PySide6.QtCore import QSettings
+            folder = QSettings().value("sheetmetal/dxf_dir", "") or ""
+            cur = getattr(self.app.window, "_current_path", None) if hasattr(self.app, "window") else None
+            if not folder and cur:
+                folder = str(os.path.dirname(str(cur)))
+            return folder or os.path.expanduser("~")
+
+        def _export_each(self, groups, folder=None):
+            """A DXF per part in ``folder`` (asked for when not given), each named after its
+            part; a name already used gets a number. Returns the paths written."""
+            import os
+            import re
+            from PySide6.QtCore import QSettings
+            from . import dxf
+            if not isinstance(folder, str) or not folder:
+                from PySide6.QtWidgets import QFileDialog
+                folder = QFileDialog.getExistingDirectory(self, T("Folder for the DXF files"),
+                                                          self._start_folder())
+                if not folder:
+                    return None
+            QSettings().setValue("sheetmetal/dxf_dir", folder)
+            u = _units()
+            try:
+                unit = u.model_unit()
+            except Exception:                                # noqa: BLE001
+                unit = "mm"
+            labels = {"up": T("UP"), "down": T("DOWN")}
+            paths, taken = [], set()
+            for g in groups:
+                stem = re.sub(r"[^\w .-]+", "_", g.name or T("Sheet")).strip() or "sheet"
+                name, n = stem, 2
+                while name.lower() in taken or os.path.exists(os.path.join(folder, name + ".dxf")):
+                    name = f"{stem} {n}"; n += 1
+                taken.add(name.lower())
+                path = os.path.join(folder, name + ".dxf")
+                dxf.save(path, dxf.dxf_text(part_of(g), unit, labels))
+                paths.append(path)
+            self.info.setText(self.info.text() + "<br>" + T("Saved {n} DXF files in {f}", n=len(paths), f=folder))
+            return paths
 
         def set_flat(self, flat):
             items = []

@@ -127,6 +127,11 @@ FR = {
         "Pas de tôle développable entre ces sections (haut trop incliné ?).",
     "Top tilt X / Y": "Inclinaison du haut X / Y",
     "UP": "HAUT",
+    "One DXF file per part": "Un fichier DXF par pièce",
+    "With several parts selected: a file for each, in the folder you choose, named after the part.":
+        "Avec plusieurs pièces sélectionnées : un fichier pour chacune, dans le dossier choisi, au nom de la pièce.",
+    "Folder for the DXF files": "Dossier des fichiers DXF",
+    "Saved {n} DXF files in {f}": "{n} fichiers DXF enregistrés dans {f}",
     "Select one or more sheet parts first.": "Sélectionne d'abord une ou plusieurs pièces de tôle.",
     "flat patterns": "developpes",
     "Sheet": "Tôle",
@@ -242,6 +247,11 @@ ES = {
         "No hay chapa desarrollable entre estas secciones (¿arriba demasiado inclinada?).",
     "Top tilt X / Y": "Inclinación de arriba X / Y",
     "UP": "ARRIBA",
+    "One DXF file per part": "Un archivo DXF por pieza",
+    "With several parts selected: a file for each, in the folder you choose, named after the part.":
+        "Con varias piezas seleccionadas: un archivo para cada una, en la carpeta elegida, con el nombre de la pieza.",
+    "Folder for the DXF files": "Carpeta de los archivos DXF",
+    "Saved {n} DXF files in {f}": "{n} archivos DXF guardados en {f}",
     "Select one or more sheet parts first.": "Selecciona primero una o varias piezas de chapa.",
     "flat patterns": "desarrollos",
     "Sheet": "Chapa",

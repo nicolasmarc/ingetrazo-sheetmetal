@@ -306,3 +306,23 @@ def test_several_parts_unfold_and_export_together(win, tmp_path):
     assert any("1." in n for n in names) and any("3." in n for n in names)
     vp.history.undo(); _pump(app, 0.05)
     assert not any(ui.part_of(g)["flat"] for g in made)
+
+
+def test_one_dxf_per_part(win, tmp_path):
+    app, w = win
+    sm = _ext(); panel = sm._STATE["panel"]; vp = w.viewport
+    made = []
+    for _i in range(3):
+        vp.scene.selection.clear(); made.append(panel.create_loft()); _pump(app, 0.05)
+    vp.scene.selection.clear()
+    for g in made:
+        vp.scene.selection.add(g)
+    panel.dxf_each.setChecked(True)
+    try:
+        paths = panel.export_dxf(str(tmp_path))
+    finally:
+        panel.dxf_each.setChecked(False)
+    assert len(paths) == 3 and len(set(paths)) == 3
+    for pth in paths:
+        txt = open(pth, encoding="cp1252").read()
+        assert txt.count("POLYLINE") == 1

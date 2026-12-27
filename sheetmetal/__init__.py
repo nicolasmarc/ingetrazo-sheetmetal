@@ -4,7 +4,7 @@
 
 The geometry (``model``, ``loft``, ``rules``) is pure Python + numpy; the panel
 and the handles (``ui``) are imported only inside IngeTrazo."""
-__version__ = "0.2.6"
+__version__ = "0.2.7"
 
 _STATE = {}
 
