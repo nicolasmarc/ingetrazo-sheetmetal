@@ -716,3 +716,21 @@ def test_toolbar_has_every_tool_and_opens_its_settings(win):
     assert tool.mode == "hem" and panel.sections["edges"].isChecked() and not panel.sections["holes"].isChecked()
     assert not hole.isChecked() and acts[ui.T("Hem")].isChecked()
     tool.mode = None
+
+
+
+def test_panel_check_box_shows_and_hides_the_toolbar(win):
+    app, w = win
+    from PySide6.QtWidgets import QToolBar
+    sm = _ext(); panel = sm._STATE["panel"]
+    bar = w.findChild(QToolBar, "sheetmetal_toolbar")
+    cb = panel.cb_bar
+    assert cb.isVisibleTo(panel) and cb.isChecked() == bar.isVisible()
+    cb.setChecked(False); _pump(app, 0.05)
+    assert not bar.isVisible()
+    cb.setChecked(True); _pump(app, 0.05)
+    assert bar.isVisible()
+    bar.hide(); _pump(app, 0.05)                           # closed from the window: the box follows
+    assert not cb.isChecked()
+    bar.show(); _pump(app, 0.05)
+    assert cb.isChecked()

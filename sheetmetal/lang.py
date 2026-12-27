@@ -309,6 +309,8 @@ FR = {
     'Sheet Metal: show the toolbar': "Tôlerie : afficher la barre d'outils",
     'Tabs and slots': 'Tenons et mortaises',
     'Welded gussets': 'Goussets soudés',
+    'Show the Sheet Metal toolbar': "Afficher la barre d'outils Tôlerie",
+    'All the tools in one row; drag it to any side of the window.': "Tous les outils sur une rangée ; glisse-la sur n'importe quel bord de la fenêtre.",
 }
 
 ES = {
@@ -577,6 +579,8 @@ ES = {
     'Sheet Metal: show the toolbar': 'Chapa: mostrar la barra de herramientas',
     'Tabs and slots': 'Lengüetas y ranuras',
     'Welded gussets': 'Cartelas soldadas',
+    'Show the Sheet Metal toolbar': 'Mostrar la barra de herramientas Chapa',
+    'All the tools in one row; drag it to any side of the window.': 'Todas las herramientas en una fila; arrástrala a cualquier lado de la ventana.',
 }
 
 TABLES = {"fr": FR, "es": ES}

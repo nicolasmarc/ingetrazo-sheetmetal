@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9 — not released
+
+FR : case « Afficher la barre d'outils Tôlerie » en haut du panneau ; elle suit aussi la barre fermée ou rouverte depuis la fenêtre.
+
+EN: "Show the Sheet Metal toolbar" check box at the top of the panel; it also follows the toolbar closed or reopened from the window.
+
 ## 0.3.8 — not released
 
 FR : barre d'outils Tôlerie (déplaçable comme les barres d'IngeTrazo) : tôle de base, lissage, faces → tôle, déplier, replier, DXF, perçages, ouïes et emboutis, ourlet, décrochement, goussets, nervures, tenons et mortaises, charnière, nomenclature, matière. Un outil qui pose quelque chose reste enfoncé tant qu'il attend le clic (re-cliquer : il s'arrête) ; le panneau n'ouvre que la section de ses réglages et replie les autres. Menu Extensions → « Tôlerie : afficher la barre d'outils ».

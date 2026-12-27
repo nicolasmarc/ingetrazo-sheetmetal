@@ -1191,6 +1191,10 @@ def make_panel(app):
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             body = QWidget(); sc.setWidget(body)
             lay = QVBoxLayout(body)
+            self.cb_bar = QCheckBox(T("Show the Sheet Metal toolbar"))
+            self.cb_bar.setToolTip(T("All the tools in one row; drag it to any side of the window."))
+            self.cb_bar.setVisible(False)                    # until the toolbar exists
+            lay.addWidget(self.cb_bar)
 
             def L(m, lo=0.0, hi=100.0):
                 b = LenBox(m, lo, hi); self.boxes.append(b); return b
@@ -2840,6 +2844,18 @@ def setup_ui(app):
         bar = make_toolbar(app, panel)
         panel._toolbar = bar
         app.restore_toolbar_layout()
+        cb = panel.cb_bar
+        cb.setVisible(True)
+        cb.setChecked(not bar.isHidden())
+        cb.toggled.connect(lambda on: bar.setVisible(bool(on)))
+
+        def seen(on, cb=cb):
+            if cb.isChecked() != bool(on):
+                cb.blockSignals(True); cb.setChecked(bool(on)); cb.blockSignals(False)
+        bar.visibilityChanged.connect(seen)
+        # the host re-applies its saved layout as extensions arrive: follow it
+        for ms in (300, 1500):
+            QTimer.singleShot(ms, lambda: seen(not bar.isHidden()))
     except Exception:                                        # noqa: BLE001 — the panel still works
         bar = None
     tool = panel.tool
