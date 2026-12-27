@@ -556,19 +556,25 @@ class Tool:
         why = None
         if h["kind"] == "pull":
             if h["pid"] == 0:
-                p = M.move_base_edge(part, h["edge"], value)
+                p = part
+                for e in (range(len(part["base"]["poly"])) if h.get("all") else [h["edge"]]):
+                    p = M.move_base_edge(p, e, value)
                 lens = [M.edge_length(p, 0, i) for i in range(len(p["base"]["poly"]))]
                 if min(lens) < rules.min_flange(part) or M._signed_area(p["base"]["poly"]) <= 0:
                     return None, value, ("edge_min", rules.min_flange(part))
                 return p, value, None
             L, why = rules.clamp_length(part, value)
+            if h.get("all"):                                 # every wall beside it the same
+                p = part
+                for f in M.siblings(part, h["pid"]):
+                    p = M.set_flange(p, f["id"], length=L)
+                return p, L, why
             return M.set_flange(part, h["pid"], length=L), L, why
         if h["kind"] == "fold":
             L, why = rules.clamp_length(part, value)
-            edges = M.free_edges(part, h["pid"]) if h.get("all") else [h["edge"]]
-            p = part
-            for e in edges:
-                p, _fid = M.add_flange_auto(p, h["pid"], e, h["sign"] * math.pi / 2, L)
+            if h.get("all"):
+                return M.fold_all(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L), L, why
+            p, _fid = M.add_flange_auto(part, h["pid"], h["edge"], h["sign"] * math.pi / 2, L)
             return p, L, why
         if h["kind"] == "side":
             lo = rules.min_flange(part)
@@ -650,6 +656,7 @@ class Tool:
             dr["grab"] = s if s is not None else 0.0
             if h["kind"] == "fold":
                 dr["grab"] = 0.0                              # the length is measured from the edge
+            if h["kind"] in ("fold", "pull"):
                 dr["h"] = dict(h, all=bool(ev.modifiers() & Qt.ShiftModifier))
         self.message = None
         return True
@@ -673,7 +680,7 @@ class Tool:
                 self.hover = h
             return False
         from PySide6.QtCore import Qt
-        if self.drag["h"]["kind"] == "fold":                  # Shift, any time: every free edge
+        if self.drag["h"]["kind"] in ("fold", "pull"):        # Shift, any time: every edge / wall
             self.drag["h"] = dict(self.drag["h"], all=bool(ev.modifiers() & Qt.ShiftModifier))
         v = self._value(ev.position())
         if v is None:
@@ -1411,8 +1418,9 @@ def make_panel(app):
             note.setWordWrap(True); note.setStyleSheet("color:#666"); f.addRow(note)
 
             help_ = QLabel(T("Yellow arrow: pull or push an edge (on a flange's side: narrower or "
-                             "longer). Blue arrows: fold a flange; hold Shift to fold every free edge "
-                             "of that face at once. Orange arc: bend angle. Green "
+                             "longer). Blue arrows: fold a flange. Shift: every edge at once (the base's "
+                             "edges, or the tops of all the walls), for the blue and the yellow arrows. "
+                             "Orange arc: bend angle. Green "
                              "square: scale. Purple square at a corner: click to close it (one way, "
                              "the other, open). After a drag, type a value. Delete over an arc: "
                              "remove that flange."))

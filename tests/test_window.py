@@ -615,3 +615,23 @@ def test_hem_jog_and_louvres_with_previews(win):
     vp.scene.selection.clear(); vp.scene.selection.add(g)
     panel.refresh()
     assert "ouïes" in panel.info.text() or "louvres" in panel.info.text()
+
+
+def test_shift_on_the_yellow_arrows(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    part = ui.part_of(g)
+    pull = [x for x in tool.handles(g) if x["kind"] == "pull" and x["pid"] == 0][0]
+    p, _v, _w = tool.apply(part, dict(pull, all=True), -0.01)          # push every side in
+    poly = np.asarray(p["base"]["poly"]); size = poly.max(0) - poly.min(0)
+    assert size == pytest.approx([0.28, 0.18])
+    box = ui.M.fold_all(part, 0, 0, math.pi / 2, 0.06)
+    tool.commit(g, box); _pump(app, 0.05)
+    wall = [x for x in tool.handles(g) if x["kind"] == "pull" and x["pid"] != 0][0]
+    p, L, _w = tool.apply(ui.part_of(g), dict(wall, all=True), 0.04)    # every wall 40 high
+    assert all(f["length"] == pytest.approx(0.04) for f in p["flanges"])
+    fold = [x for x in tool.handles(g) if x["kind"] == "fold" and x["pid"] != 0 and x["edge"] == 2][0]
+    p, _L, _w = tool.apply(ui.part_of(g), dict(fold, all=True), 0.015)
+    assert len(p["flanges"]) == 8 and ui.M.collisions(p) == []

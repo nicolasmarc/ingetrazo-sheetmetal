@@ -325,3 +325,16 @@ def test_louvres_and_embosses():
     assert "\nFORM\n" in dxf.dxf_text(q)
     assert FT.forms_fit(q, 0, [dict(fm[0])]) == "hole_overlap"
     assert FT.forms_fit(p, 0, [dict(fm[0], c=[0.005, 0.1])]) == "form_edge"
+
+
+def test_shift_lips_on_every_wall_do_not_cross():
+    p = M.fold_all(M.rectangle(0.3, 0.2, t=0.002), 0, 0, math.pi / 2, 0.06)
+    assert len(p["flanges"]) == 4 and M.collisions(p) == []
+    wall = p["flanges"][0]["id"]
+    for sg in (1.0, -1.0):                                   # inward lips, then outward
+        q = M.fold_all(p, wall, 2, sg * math.pi / 2, 0.02)
+        assert len(q["flanges"]) == 8
+        assert M.collisions(q) == [] and M.checks(q) == []
+        assert _closed(*M.solid(q))
+    one = M.fold_all(p, wall, 1, math.pi / 2, 0.02)          # a wall's side: only that one
+    assert len(one["flanges"]) == 5

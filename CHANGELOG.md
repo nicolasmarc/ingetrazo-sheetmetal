@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5 — not released
+
+FR : Maj sur les flèches jaunes aussi (tous les côtés de la base poussés ou tirés ensemble, ou tous les murs à la même hauteur). Maj sur la flèche bleue du haut d'un mur plie le haut de tous les murs (et non plus les côtés de ce mur, qui rentraient dans les murs voisins) ; vers l'intérieur, un retour sur deux est raccourci pour qu'ils se croisent à joint plat dans les angles au lieu de se chevaucher.
+
+EN: Shift on the yellow arrows too (every side of the base pushed or pulled together, or every wall to the same height). Shift on the blue arrow at a wall's top folds the top of every wall (no longer that wall's sides, which ran into the walls beside it); inward, every other lip is shortened so they butt in the corners instead of crossing.
+
 ## 0.3.4 — not released
 
 FR : ourlets (plat, ouvert, goutte d'eau) et décrochements (hauteur, longueur après, angle) d'un clic près d'un bord libre, avec aperçu ; bord sur arête de pli (flèches bleues près du bout du côté d'un bord, il démarre après le pli) ; ouïes et emboutis ronds ou rectangulaires en ligne, en relief sur le modèle, empreinte et taille au développé (calque FORM), avec aperçu et cotes aux bords. Chaque bord peut avoir son propre rayon (les ourlets), écrit au DXF.

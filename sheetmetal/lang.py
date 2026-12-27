@@ -87,10 +87,10 @@ FR = {
     "Starting values: set them to your press brake and tools.":
         "Valeurs de départ : règle-les selon ta presse plieuse et tes outils.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange; hold Shift to fold every free edge of that face at once. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange. Shift: every edge at once (the base's edges, or the tops of all the walls), for the blue and the yellow arrows. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flèche jaune : tirer ou pousser un côté (sur le côté d'un bord : plus étroit ou plus long). "
-        "Flèches bleues : plier un bord ; Maj enfoncée : tous les côtés libres de la face d'un coup. Arc orange : angle de pliage. Carré vert : échelle. Carré "
+        "Flèches bleues : plier un bord. Maj enfoncée, flèches bleues ou jaunes : tous les bords d'un coup (les côtés de la base, ou le haut de tous les murs). Arc orange : angle de pliage. Carré vert : échelle. Carré "
         "violet dans un angle : clic pour le fermer (dans un sens, dans l'autre, ouvert). Après un "
         "glisser, tape une valeur. Suppr sur un arc : enlever ce bord.",
     "Sheet {t}": "Tôle {t}",
@@ -345,10 +345,10 @@ ES = {
     "Starting values: set them to your press brake and tools.":
         "Valores iniciales: ajústalos a tu plegadora y tus herramientas.",
     "Yellow arrow: pull or push an edge (on a flange's side: narrower or longer). Blue arrows: fold "
-    "a flange; hold Shift to fold every free edge of that face at once. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
+    "a flange. Shift: every edge at once (the base's edges, or the tops of all the walls), for the blue and the yellow arrows. Orange arc: bend angle. Green square: scale. Purple square at a corner: click to close "
     "it (one way, the other, open). After a drag, type a value. Delete over an arc: remove that flange.":
         "Flecha amarilla: tirar o empujar un lado (en el lado de una pestaña: más estrecha o más "
-        "larga). Flechas azules: doblar una pestaña; con Mayús: todos los lados libres de la cara a la vez. Arco naranja: ángulo de doblez. Cuadrado verde: "
+        "larga). Flechas azules: doblar una pestaña. Con Mayús, flechas azules o amarillas: todos los bordes a la vez (los lados de la base, o la parte alta de todas las paredes). Arco naranja: ángulo de doblez. Cuadrado verde: "
         "escala. Cuadrado violeta en una esquina: clic para cerrarla (en un sentido, en el otro, "
         "abierta). Tras arrastrar, escribe un valor. Supr sobre un arco: quitar esa pestaña.",
     "Sheet {t}": "Chapa {t}",

@@ -666,3 +666,46 @@ def checks(part) -> list:
     for code, val in FT.hole_checks(part):
         out.append((code, None, val))
     return out
+
+
+def siblings(part, fid):
+    """The flanges hanging on the same panel as flange ``fid`` (itself included), in the
+    order of their parent's edges."""
+    par = flange_by_id(part, fid)["parent"]
+    return sorted(children(part, par), key=lambda f: f["edge"])
+
+
+def fold_all(part, pid, edge, angle, length):
+    """Shift + fold: on the base, every free edge; on a flange's far edge, the far edge of
+    every flange beside it (all the walls' tops at once). Returns the new part.
+
+    Lips folded inward over the box meet in its corners: every other one is shortened at
+    both ends so they butt instead of crossing."""
+    if pid == 0:
+        p = part
+        for e in free_edges(part, 0):
+            p, _f = add_flange_auto(p, 0, e, angle, length)
+        return p
+    if edge in (1, 3):                                  # a flange's side: just that one
+        return add_flange_auto(part, pid, edge, angle, length)[0]
+    sib = [f for f in siblings(part, pid) if 2 in free_edges(part, f["id"])]
+    pans, _b = panels(part)
+    me = pans[pid]
+    side = 1.0 if angle >= 0 else -1.0
+    # the same way round as the one picked: towards the same side of the box
+    par = pans[flange_by_id(part, pid)["parent"]]
+    cen = np.mean([par.world(q) for q in par.poly], axis=0)
+    inward = float((me.N * side) @ (cen - me.O)) > 0
+    t = float(part["t"])
+    p = part
+    for k, f in enumerate(sib):
+        pan = pans[f["id"]]
+        s = 1.0 if float(pan.N @ (cen - pan.O)) > 0 else -1.0
+        s = s if inward else -s
+        p, nf = add_flange_auto(p, f["id"], 2, s * abs(angle), length)
+        if inward and len(sib) > 1 and k % 2 == 1:
+            g = flange_by_id(p, nf)
+            cut = float(g.get("r", p["r"])) + t / 2 + float(length) + t
+            g["ia"] = cut; g["ib"] = cut
+    return p
+
