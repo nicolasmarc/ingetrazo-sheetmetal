@@ -442,6 +442,9 @@ FR = {
     'The plane of this face (click)': 'Le plan de cette face (clic)',
     'The three points are in a line: they make no plane.': 'Les trois points sont alignés : ils ne font pas de plan.',
     'By a face or by 3 points: click them on the model first (a face corner holds the point), then the sheet.': "Par une face ou par 3 points : les cliquer d'abord sur le modèle (un coin de face retient le point), puis la tôle.",
+    'on a vertex': 'sur un sommet',
+    'on an edge': 'sur une arête',
+    'on a face': 'sur une face',
 }
 
 ES = {
@@ -843,6 +846,9 @@ ES = {
     'The plane of this face (click)': 'El plano de esta cara (clic)',
     'The three points are in a line: they make no plane.': 'Los tres puntos están alineados: no forman un plano.',
     'By a face or by 3 points: click them on the model first (a face corner holds the point), then the sheet.': 'Por una cara o por 3 puntos: pulsarlos primero en el modelo (una esquina de cara retiene el punto), luego la chapa.',
+    'on a vertex': 'en un vértice',
+    'on an edge': 'en una arista',
+    'on a face': 'en una cara',
 }
 
 TABLES = {"fr": FR, "es": ES}

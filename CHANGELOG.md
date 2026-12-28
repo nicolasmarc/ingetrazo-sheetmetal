@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.19
+
+- FR : plan par 3 points — chaque point s'accroche aussi aux sommets et aux arêtes seules (sans face), en plus des faces : bout d'une ligne de construction, coin, point sur une arête ; l'aperçu dit où le point est pris. Un sommet caché derrière une face n'est pas pris.
+- EN: plane by 3 points — each point also snaps to vertices and to loose edges (no face), besides faces: the end of a construction line, a corner, a point on an edge; the preview says where the point is taken. A vertex hidden behind a face is not taken.
+
 ## 0.3.18
 
 - FR : plan de symétrie ou de coupe par une face (un clic sur n'importe quelle face plane du modèle) ou par 3 points (trois clics sur le modèle, retenus sur les coins des faces proches) ; puis clic sur la tôle. Une cote tapée déplace ce plan parallèlement. Trois points alignés sont refusés.

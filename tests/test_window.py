@@ -1098,3 +1098,40 @@ def test_plane_by_a_face_and_by_three_points(win):
         assert on.sum() >= 4
         vp.history.undo(); _pump(app, 0.05)
     panel.sy_axis.setCurrentIndex(0)
+
+
+def test_three_points_on_loose_edges_without_faces(win):
+    """The plane's points held on the ends of loose edges (no face), and on an edge."""
+    app, w = win
+    from PySide6.QtGui import QVector3D as V
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    a, b, W = 0.1, 0.06, 0.2
+    polys = [[(-W / 2, 0, 0), (W / 2, 0, 0), (W / 2, a, 0), (-W / 2, a, 0)][::-1],
+             [(-W / 2, 0, 0), (-W / 2, 0, b), (W / 2, 0, b), (W / 2, 0, 0)][::-1],
+             [(-W / 2, a, 0), (W / 2, a, 0), (W / 2, a, b), (-W / 2, a, b)][::-1]]
+    g = ui.new_group(ui.MF.new_surface(polys, t=0.002), "U"); vp.scene.groups.append(g)
+    # two loose edges, no face: a construction line and a post, in the plane x = 0.02 + z/5
+    p1, p2, p3 = np.array([0.02, -0.3, 0.0]), np.array([0.02, -0.1, 0.0]), np.array([0.04, -0.1, 0.1])
+    vp.scene.mesh.add_edge(V(*p1), V(*p2)); vp.scene.mesh.add_edge(V(*p2), V(*p3))
+    vp.scene.version += 1
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    vp.scene.selection.add(g)
+    panel.sy_axis.setCurrentIndex(panel.sy_axis.findData("3pt")); panel.arm("cut")
+
+    def ray_at(q, dx=3.0):
+        x, y = tool.px([q])[0][0]
+        O, D = panel.app.pixel_to_ray(x + dx, y)
+        return np.asarray(O, float), np.asarray(D, float)
+    plan = panel._plan_plane_ref(*ray_at(p1))
+    assert np.allclose(plan["point"], p1) and plan["text"].endswith(ui.T("on a vertex"))
+    panel.pick(*ray_at(p1))
+    mid = (p1 + p2) / 2                                   # on the edge, away from its ends
+    plan = panel._plan_plane_ref(*ray_at(mid, 0.0))
+    assert plan["text"].endswith(ui.T("on an edge"))
+    assert np.linalg.norm(np.cross(plan["point"] - p1, p2 - p1)) < 1e-6
+    panel.pick(*ray_at(p2)); panel.pick(*ray_at(p3))
+    assert panel._plane_ref is not None
+    n = np.cross(p2 - p1, p3 - p1); n /= np.linalg.norm(n)
+    assert abs(float(np.asarray(panel._plane_ref["n"]) @ n)) == pytest.approx(1.0, abs=1e-9)
+    panel.sy_axis.setCurrentIndex(0); tool.mode = None

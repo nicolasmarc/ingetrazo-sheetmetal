@@ -3202,6 +3202,73 @@ def make_panel(app):
             self._faces_key = key; self._faces = out
             return out
 
+        def _scene_edges(self):
+            """Every vertex and every edge of the model in world metres (loose edges with no
+            face included): ``(points (n, 3), segments (m, 2, 3))``, kept until it changes."""
+            vp = self.app.viewport
+            key = (id(vp.scene), getattr(vp.scene, "version", 0))
+            if getattr(self, "_edges_key", None) == key:
+                return self._edges_cache
+            pts, segs = [], []
+
+            def P(v, xf):
+                q = v.position
+                if xf is not None:
+                    q = xf.map(q)
+                return [float(q.x()), float(q.y()), float(q.z())]
+
+            def add(mesh, xf=None):
+                try:
+                    for e in list(mesh.edges):
+                        segs.append([P(e.v0, xf), P(e.v1, xf)])
+                    for v in list(mesh.vertices):
+                        pts.append(P(v, xf))
+                except Exception:                            # noqa: BLE001
+                    pass
+            add(vp.scene.mesh)
+            for g in list(vp.scene.groups):
+                if getattr(g, "visible", True) is not False and getattr(g, "mesh", None) is not None:
+                    add(g.mesh, getattr(g, "xform", None))
+            out = (np.asarray(pts, float).reshape(-1, 3), np.asarray(segs, float).reshape(-1, 2, 3))
+            self._edges_key = key; self._edges_cache = out
+            return out
+
+        def _snap_model_point(self, O, D, px=12.0):
+            """A point of the model near the pointer, on screen: a vertex (end of an edge,
+            corner of a face, loose or not) within ``px`` pixels, else a point on an edge.
+            ``(point, kind)`` or None."""
+            pts, segs = self._scene_edges()
+            O = np.asarray(O, float); D = np.asarray(D, float); D = D / np.linalg.norm(D)
+            far = O + D                                       # the pointer, one metre ahead
+            c, okc = self.tool.px([far])
+            if not okc[0]:
+                return None
+            c = np.asarray(c[0], float)
+            if len(pts):
+                xy, ok = self.tool.px(list(pts))
+                xy = np.asarray(xy, float)
+                d = np.where(np.asarray(ok, bool), np.linalg.norm(xy - c, axis=1), np.inf)
+                k = int(np.argmin(d))
+                if d[k] < px:
+                    return pts[k], "vertex"
+            if len(segs):
+                A = segs[:, 0]; B = segs[:, 1]
+                xa, oka = self.tool.px(list(A)); xb, okb = self.tool.px(list(B))
+                xa = np.asarray(xa, float); xb = np.asarray(xb, float)
+                ab = xb - xa; L2 = np.maximum((ab * ab).sum(1), 1e-12)
+                u = np.clip(((c - xa) * ab).sum(1) / L2, 0.0, 1.0)
+                d = np.linalg.norm(xa + ab * u[:, None] - c, axis=1)
+                d = np.where(np.asarray(oka, bool) & np.asarray(okb, bool), d, np.inf)
+                k = int(np.argmin(d))
+                if d[k] < px * 0.7:
+                    # the edge's point nearest the pointer's ray, in 3D
+                    a, b = A[k], B[k]; e = b - a
+                    w0 = a - O; ee, ed, dd = float(e @ e), float(e @ D), 1.0
+                    den = ee * dd - ed * ed
+                    t = 0.5 if abs(den) < 1e-18 else float(np.clip((ed * float(w0 @ D) - dd * float(w0 @ e)) / den, 0, 1))
+                    return a + t * e, "edge"
+            return None
+
         def _ray_faces(self, O, D):
             """The nearest face of the model the ray meets: ``(distance, index, point)``."""
             O = np.asarray(O, float); D = np.asarray(D, float); D = D / np.linalg.norm(D)
@@ -3229,6 +3296,12 @@ def make_panel(app):
             faces' corners when near one)."""
             how = self.sy_axis.currentData()
             h = self._ray_faces(O, D)
+            if how == "3pt":
+                snap = self._snap_model_point(O, D)
+                Du = np.asarray(D, float) / np.linalg.norm(D)
+                if snap is not None and (h is None or                # not hidden behind the face hit
+                                         float((np.asarray(snap[0]) - np.asarray(O, float)) @ Du) <= h[0] * 1.02 + 1e-6):
+                    return self._three_points_plan(np.asarray(snap[0], float), None, snap[1])
             if h is None:
                 return {"stage": how, "lines": [], "why": None,
                         "text": T("Click a flat face for the plane.") if how == "face"
@@ -3237,16 +3310,15 @@ def make_panel(app):
             if how == "face":
                 return {"stage": how, "lines": [list(Q) + [Q[0]]], "why": None, "point": h[2], "normal": n,
                         "text": T("The plane of this face (click)")}
-            X = np.asarray(h[2], float)
-            # held on a corner of the face when it is within a few pixels
-            xy, fr = self.tool.px([X] + list(Q))
-            if fr[0]:
-                d = [float(np.linalg.norm(np.asarray(xy[k + 1]) - np.asarray(xy[0]))) if fr[k + 1] else 1e9
-                     for k in range(len(Q))]
-                k = int(np.argmin(d))
-                if d[k] < 12:
-                    X = Q[k]
+            return self._three_points_plan(np.asarray(h[2], float), Q, "face")
+
+        def _three_points_plan(self, X, Q, kind):
+            """The 3-point plane's preview with ``X`` as the next point (``Q``: the face it
+            lies on, for the scale of the marks)."""
+            how = "3pt"
             pts = list(self._plane_pts) + [X]
+            if Q is None:
+                Q = np.asarray(pts, float) if len(pts) > 1 else np.array([X, X + 0.1])
             lines = [list(pts)] if len(pts) > 1 else []
             s_ = 0.01 * max(float(np.ptp(Q, axis=0).max()), 1e-3)
             for q in pts:
@@ -3257,8 +3329,9 @@ def make_panel(app):
                 if np.linalg.norm(nn) < 1e-10 * max(1.0, float(np.ptp(np.asarray(pts), axis=0).max()) ** 2):
                     why = T("The three points are in a line: they make no plane.")
                 lines.append([pts[0], pts[1], pts[2], pts[0]])
+            where = {"vertex": T("on a vertex"), "edge": T("on an edge"), "face": T("on a face")}[kind]
             return {"stage": how, "lines": lines, "why": why, "point": X,
-                    "text": T("Point {k} of 3 for the plane (click)", k=len(pts))}
+                    "text": T("Point {k} of 3 for the plane (click)", k=len(pts)) + " · " + where}
 
         def _pick_plane_ref(self, plan):
             """A click while the plane is being picked: True when it was used."""
