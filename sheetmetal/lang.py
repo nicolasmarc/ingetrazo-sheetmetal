@@ -433,6 +433,15 @@ FR = {
     '{n} pieces': '{n} morceaux',
     'Live symmetry: the sheet as modelled and its mirror image': 'Symétrie en direct : la tôle modélisée et son image miroir',
     'Closed round: the flat pattern opens along the plane on one side.': "Fermée sur elle-même : le développé s'ouvre le long du plan d'un côté.",
+    'By 3 points (click them first)': "Par 3 points (les cliquer d'abord)",
+    'By a face (click it first)': "Par une face (la cliquer d'abord)",
+    'Click a flat face for the plane.': 'Clique une face plane pour le plan.',
+    'Plane set. Now click the sheet (a typed dimension moves the plane, parallel).': 'Plan défini. Clique maintenant la tôle (une cote tapée déplace le plan, parallèlement).',
+    'Point {k} of 3 for the plane (click)': 'Point {k} sur 3 du plan (clic)',
+    'Point {k} of 3 for the plane: click on the model.': 'Point {k} sur 3 du plan : clique sur le modèle.',
+    'The plane of this face (click)': 'Le plan de cette face (clic)',
+    'The three points are in a line: they make no plane.': 'Les trois points sont alignés : ils ne font pas de plan.',
+    'By a face or by 3 points: click them on the model first (a face corner holds the point), then the sheet.': "Par une face ou par 3 points : les cliquer d'abord sur le modèle (un coin de face retient le point), puis la tôle.",
 }
 
 ES = {
@@ -825,6 +834,15 @@ ES = {
     '{n} pieces': '{n} piezas',
     'Live symmetry: the sheet as modelled and its mirror image': 'Simetría en directo: la chapa modelada y su imagen especular',
     'Closed round: the flat pattern opens along the plane on one side.': 'Cerrada sobre sí misma: el desarrollo se abre a lo largo del plano por un lado.',
+    'By 3 points (click them first)': 'Por 3 puntos (pulsarlos primero)',
+    'By a face (click it first)': 'Por una cara (pulsarla primero)',
+    'Click a flat face for the plane.': 'Pulsa una cara plana para el plano.',
+    'Plane set. Now click the sheet (a typed dimension moves the plane, parallel).': 'Plano definido. Pulsa ahora la chapa (una cota escrita desplaza el plano, en paralelo).',
+    'Point {k} of 3 for the plane (click)': 'Punto {k} de 3 del plano (clic)',
+    'Point {k} of 3 for the plane: click on the model.': 'Punto {k} de 3 del plano: pulsa en el modelo.',
+    'The plane of this face (click)': 'El plano de esta cara (clic)',
+    'The three points are in a line: they make no plane.': 'Los tres puntos están alineados: no forman un plano.',
+    'By a face or by 3 points: click them on the model first (a face corner holds the point), then the sheet.': 'Por una cara o por 3 puntos: pulsarlos primero en el modelo (una esquina de cara retiene el punto), luego la chapa.',
 }
 
 TABLES = {"fr": FR, "es": ES}

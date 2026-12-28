@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.18
+
+- FR : plan de symétrie ou de coupe par une face (un clic sur n'importe quelle face plane du modèle) ou par 3 points (trois clics sur le modèle, retenus sur les coins des faces proches) ; puis clic sur la tôle. Une cote tapée déplace ce plan parallèlement. Trois points alignés sont refusés.
+- EN: a symmetry or cut plane by a face (one click on any flat face of the model) or by 3 points (three clicks on the model, held on nearby face corners); then a click on the sheet. A typed dimension moves that plane, parallel. Three points in a line are refused.
+
 ## 0.3.17
 
 - FR : tôle faite de faces — l'épaisseur se place au milieu des faces, du côté de la flèche ou à l'opposé (flèches sur la pièce, bouton Inverser la flèche) ; chaque arête vive devient un vrai pli du rayon intérieur : le développé reçoit la longueur de pli moins les retraits de la peau du milieu, et le DXF note le rayon. « Fibre neutre, sans correction » reste le comportement des pièces existantes. Les faces qui ne s'orientent pas (ruban de Möbius) sont refusées.

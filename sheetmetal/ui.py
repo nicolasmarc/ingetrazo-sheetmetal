@@ -1804,9 +1804,15 @@ def make_panel(app):
             self.sy_axis.addItem(T("Across the red axis (X)"), 0)
             self.sy_axis.addItem(T("Across the green axis (Y)"), 1)
             self.sy_axis.addItem(T("Across the blue axis (Z)"), 2)
+            self.sy_axis.addItem(T("By a face (click it first)"), "face")
+            self.sy_axis.addItem(T("By 3 points (click them first)"), "3pt")
+            self._plane_ref = None; self._plane_pts = []
+            self.sy_axis.currentIndexChanged.connect(lambda *_a: self._reset_plane())
             self.sy_axis.setToolTip(T("The plane stands across this axis; it goes through the point "
                                       "under the pointer, snaps to the part's middle, or where the "
-                                      "typed dimension says."))
+                                      "typed dimension says.") + "\n" +
+                                    T("By a face or by 3 points: click them on the model first (a face "
+                                      "corner holds the point), then the sheet."))
             f.addRow(T("Plane"), self.sy_axis)
             self.sy_other = QCheckBox(T("Keep the smaller side"))
             self.sy_other.setToolTip(T("Live symmetry keeps the larger side of the plane and mirrors it; "
@@ -2499,6 +2505,7 @@ def make_panel(app):
             tabs and hinges (between the two selected parts) the preview shows at once and a
             click in the model applies it."""
             self.tool.end_dims()
+            self._reset_plane()
             if mode == "hinge" and len([g for g in self.tool.groups()
                                         if part_of(g).get("kind") == "folded"]) != 2:
                 mode = "hinge1"                              # one part: hinge on an edge + a new leaf
@@ -2705,6 +2712,10 @@ def make_panel(app):
                 return plan["group"]
             if mode in ("mirror", "cut"):
                 plan = self._plan_plane(O, D, mode)
+                if plan is not None and plan.get("stage"):
+                    self._pick_plane_ref(plan)
+                    self.tool.mode = mode                    # still armed: next, the rest of the plane or the sheet
+                    return None
                 if plan is None or plan.get("why"):
                     self._say(plan["why"] if plan else T("No sheet made from faces there."))
                     return None
@@ -3029,7 +3040,10 @@ def make_panel(app):
 
         def _plan_plane(self, O, D, mode):
             """The symmetry plane or the cut where the pointer is, on a sheet made from faces:
-            ``{"group", "new", ("other"), "why", "lines", "text", "dims"}``."""
+            ``{"group", "new", ("other"), "why", "lines", "text", "dims"}``. With a plane by a
+            face or by 3 points not picked yet: ``{"stage": ...}``, what the click picks."""
+            if self.sy_axis.currentData() in ("face", "3pt") and self._plane_ref is None:
+                return self._plan_plane_ref(O, D)
             best = None
             for g in self._sheet_groups():
                 part = part_of(g)
@@ -3043,23 +3057,37 @@ def make_panel(app):
             if best is None:
                 return None
             g, part, P, h = best
-            k = int(self.sy_axis.currentData() or 0)
-            n = np.zeros(3); n[k] = 1.0
-            x = float(np.asarray(h[2], float)[k])
-            lo, hi = float(P[:, k].min()), float(P[:, k].max())
-            c2, dist = self._snap_row([(lo, 0.0), (hi, 0.0), (hi, 1.0), (lo, 1.0)], (x, 0.5), (1.0, 0.0))
-            x = float(c2[0])
+            how = self.sy_axis.currentData()
+            out = {"group": g, "why": None, "text": ""}
+            if how in ("face", "3pt"):                       # a plane picked before: fixed, the typed offset moves it
+                ref = self._plane_ref
+                n = np.asarray(ref["n"], float); o = np.asarray(ref["o"], float)
+                proj = P @ n
+                lo, hi = float(proj.min()), float(proj.max())
+                x = float(o @ n)
+                lk = self.tool.dims["locks"].get(0)
+                if lk is not None:
+                    x = lo + lk[1] if lk[0] == "lo" else hi - lk[1]
+                dist = (x - lo, hi - x)
+            else:
+                k = int(how or 0)
+                n = np.zeros(3); n[k] = 1.0
+                x = float(np.asarray(h[2], float)[k])
+                proj = P[:, k]
+                lo, hi = float(proj.min()), float(proj.max())
+                c2, dist = self._snap_row([(lo, 0.0), (hi, 0.0), (hi, 1.0), (lo, 1.0)], (x, 0.5), (1.0, 0.0))
+                x = float(c2[0])
             pl = SY.plane(n * x, n)
-            out = {"group": g, "why": None, "dims": (dist[0], dist[1]), "text": ""}
+            out["dims"] = (dist[0], dist[1])
             # the plane, as a frame round the part
-            a, b = [i for i in range(3) if i != k]
+            ea = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0]); ea /= np.linalg.norm(ea)
+            eb = np.cross(n, ea)
             m = 0.06 * max(float(np.ptp(P, axis=0).max()), 1e-6)
-            A0, A1 = P[:, a].min() - m, P[:, a].max() + m
-            B0, B1 = P[:, b].min() - m, P[:, b].max() + m
+            A0, A1 = float((P @ ea).min()) - m, float((P @ ea).max()) + m
+            B0, B1 = float((P @ eb).min()) - m, float((P @ eb).max()) + m
 
             def pt(u, v):
-                q = np.zeros(3); q[k] = x; q[a] = u; q[b] = v
-                return q
+                return n * x + ea * u + eb * v
             out["lines"] = [[pt(A0, B0), pt(A1, B0), pt(A1, B1), pt(A0, B1), pt(A0, B0)]]
             full = MF.full(part)
             Pa, ta = SY.clip(P, full["tris"], pl, 1.0)
@@ -3134,6 +3162,121 @@ def make_panel(app):
             out["new"] = q
             return out
 
+        def _scene_faces(self):
+            """Every face of the model (loose and in groups, sheets included), in world
+            metres: ``[(points (n, 3), normal, centre, radius)]``, kept until the model changes."""
+            vp = self.app.viewport
+            key = (id(vp.scene), getattr(vp.scene, "version", 0))
+            if getattr(self, "_faces_key", None) == key:
+                return self._faces
+            out = []
+
+            def add(f, xf=None):
+                try:
+                    pts = []
+                    for v in f.vertices:
+                        q = v if hasattr(v, "x") else getattr(v, "pos", v)
+                        q = getattr(q, "position", q)
+                        if xf is not None:
+                            q = xf.map(q)
+                        pts.append([float(q.x()), float(q.y()), float(q.z())])
+                    Q = np.asarray(pts, float)
+                    if len(Q) < 3:
+                        return
+                    nrm = MF._newell(Q) if hasattr(MF, "_newell") else np.cross(Q[1] - Q[0], Q[2] - Q[0])
+                    ln = float(np.linalg.norm(nrm))
+                    if ln < 1e-15:
+                        return
+                    c = Q.mean(0)
+                    out.append((Q, nrm / ln, c, float(np.linalg.norm(Q - c, axis=1).max())))
+                except Exception:                            # noqa: BLE001
+                    pass
+            for f in list(getattr(vp.scene.mesh, "faces", []) or []):
+                add(f)
+            for g in list(vp.scene.groups):
+                if getattr(g, "visible", True) is False:
+                    continue
+                xf = getattr(g, "xform", None)
+                for f in list(getattr(getattr(g, "mesh", None), "faces", []) or []):
+                    add(f, xf)
+            self._faces_key = key; self._faces = out
+            return out
+
+        def _ray_faces(self, O, D):
+            """The nearest face of the model the ray meets: ``(distance, index, point)``."""
+            O = np.asarray(O, float); D = np.asarray(D, float); D = D / np.linalg.norm(D)
+            best = None
+            for i, (Q, n, c, r) in enumerate(self._scene_faces()):
+                w = c - O; tc = float(w @ D)
+                if float(w @ w) - tc * tc > r * r * 1.0001 or tc < -r:
+                    continue
+                den = float(D @ n)
+                if abs(den) < 1e-12:
+                    continue
+                t = float((c - O) @ n) / den
+                if t <= 0 or (best is not None and t >= best[0]):
+                    continue
+                X = O + t * D
+                ea = Q[1] - Q[0]; ea = ea - (ea @ n) * n; ea /= max(np.linalg.norm(ea), 1e-30)
+                eb = np.cross(n, ea)
+                poly = [((q - c) @ ea, (q - c) @ eb) for q in Q]
+                if FT.inside(((X - c) @ ea, (X - c) @ eb), poly):
+                    best = (t, i, X)
+            return best
+
+        def _plan_plane_ref(self, O, D):
+            """Picking the plane: a face (one click) or 3 points (three clicks, held on the
+            faces' corners when near one)."""
+            how = self.sy_axis.currentData()
+            h = self._ray_faces(O, D)
+            if h is None:
+                return {"stage": how, "lines": [], "why": None,
+                        "text": T("Click a flat face for the plane.") if how == "face"
+                        else T("Point {k} of 3 for the plane: click on the model.", k=len(self._plane_pts) + 1)}
+            Q, n, c, _r = self._scene_faces()[h[1]]
+            if how == "face":
+                return {"stage": how, "lines": [list(Q) + [Q[0]]], "why": None, "point": h[2], "normal": n,
+                        "text": T("The plane of this face (click)")}
+            X = np.asarray(h[2], float)
+            # held on a corner of the face when it is within a few pixels
+            xy, fr = self.tool.px([X] + list(Q))
+            if fr[0]:
+                d = [float(np.linalg.norm(np.asarray(xy[k + 1]) - np.asarray(xy[0]))) if fr[k + 1] else 1e9
+                     for k in range(len(Q))]
+                k = int(np.argmin(d))
+                if d[k] < 12:
+                    X = Q[k]
+            pts = list(self._plane_pts) + [X]
+            lines = [list(pts)] if len(pts) > 1 else []
+            s_ = 0.01 * max(float(np.ptp(Q, axis=0).max()), 1e-3)
+            for q in pts:
+                lines += [[q - [s_, 0, 0], q + [s_, 0, 0]], [q - [0, s_, 0], q + [0, s_, 0]], [q - [0, 0, s_], q + [0, 0, s_]]]
+            why = None
+            if len(pts) == 3:
+                nn = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+                if np.linalg.norm(nn) < 1e-10 * max(1.0, float(np.ptp(np.asarray(pts), axis=0).max()) ** 2):
+                    why = T("The three points are in a line: they make no plane.")
+                lines.append([pts[0], pts[1], pts[2], pts[0]])
+            return {"stage": how, "lines": lines, "why": why, "point": X,
+                    "text": T("Point {k} of 3 for the plane (click)", k=len(pts))}
+
+        def _pick_plane_ref(self, plan):
+            """A click while the plane is being picked: True when it was used."""
+            if plan.get("why"):
+                self._say(plan["why"]); return True
+            if plan.get("point") is None:
+                return True
+            if plan["stage"] == "face":
+                self._plane_ref = SY.plane(plan["point"], plan["normal"])
+            else:
+                self._plane_pts.append(np.asarray(plan["point"], float))
+                if len(self._plane_pts) == 3:
+                    a, b, c = self._plane_pts
+                    self._plane_ref = SY.plane(a, np.cross(b - a, c - a))
+            if self._plane_ref is not None:
+                self._say(T("Plane set. Now click the sheet (a typed dimension moves the plane, parallel)."))
+            return True
+
         def _add_part_with(self, g, part, other, name):
             """The group gets ``part`` and a new group holds ``other``: one step to undo."""
             other_g = new_group(other, name)
@@ -3164,6 +3307,9 @@ def make_panel(app):
                 pass
             vp.update()
             return other_g
+
+        def _reset_plane(self):
+            self._plane_ref = None; self._plane_pts = []
 
         def bake_mirror(self):
             done = 0
@@ -3367,7 +3513,7 @@ def make_panel(app):
                     return None
                 return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": False,
                         "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""),
-                        "dims": plan.get("dims")}
+                        "dims": None if plan.get("stage") else plan.get("dims")}
             if mode in ("corner", "notch", "lance"):
                 plan = self._plan_cut(O, D, mode)
                 if plan is None:

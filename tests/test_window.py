@@ -1046,3 +1046,55 @@ def test_symmetry_cut_weld_and_thickness_side_in_the_window(win):
     vp.history.undo(); _pump(app, 0.05)
     assert len([x for x in vp.scene.groups if ui.is_sheet(x)]) == 2
     panel.sf_side.setCurrentIndex(panel.sf_side.findData("mid"))
+
+
+def test_plane_by_a_face_and_by_three_points(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QVector3D as V
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    a, b, W = 0.1, 0.06, 0.2
+    polys = [[(-W / 2, 0, 0), (W / 2, 0, 0), (W / 2, a, 0), (-W / 2, a, 0)][::-1],
+             [(-W / 2, 0, 0), (-W / 2, 0, b), (W / 2, 0, b), (W / 2, 0, 0)][::-1],
+             [(-W / 2, a, 0), (W / 2, a, 0), (W / 2, a, b), (-W / 2, a, b)][::-1]]
+    part = ui.MF.new_surface(polys, t=0.002); part["side"] = "mid"
+    g = ui.new_group(part, "U"); vp.scene.groups.append(g)
+    # a reference face standing aside, tilted: the plane through x = 0.03 + z/10
+    ref = [V(0.03, 0.2, 0.0), V(0.03, 0.4, 0.0), V(0.04, 0.4, 0.1), V(0.04, 0.2, 0.1)]
+    vp.scene.mesh.add_face(ref)
+    vp.scene.version += 1; _pump(app, 0.05)
+    nrm = np.array([1.0, 0.0, -0.1]); nrm /= np.linalg.norm(nrm)
+
+    def shoot_at(q, d=(0.0, 0.0, -1.0)):
+        q = np.asarray(q, float); d = np.asarray(d, float)
+        tool.last_ray = (q - d * 2.0, d)
+        tool.ghost = panel.ghost(*tool.last_ray)
+        return tool.last_ray
+    for how in ("face", "3pt"):
+        vp.scene.selection.clear(); vp.scene.selection.add(g)
+        panel.sy_axis.setCurrentIndex(panel.sy_axis.findData(how))
+        panel.arm("cut")
+        if how == "face":
+            ray = shoot_at((0.035, 0.3, 0.05), (-1.0, 0.0, 0.0))
+            fs = panel._scene_faces()
+            assert tool.ghost["text"], (len(fs), panel._ray_faces(*ray), [f[1] for f in fs])
+            panel.pick(*ray)
+        else:
+            for q, inward in (((0.03, 0.2, 0.0), (0.0, 0.001, 0.001)), ((0.03, 0.4, 0.0), (0.0, -0.001, 0.001)),
+                              ((0.04, 0.4, 0.1), (0.0, -0.001, -0.001))):
+                ray = shoot_at(np.asarray(q) + inward, (-1.0, 0.0, 0.0))
+                panel.pick(*ray)                             # held on the face's corner
+        assert panel._plane_ref is not None and tool.mode == "cut", (tool.ghost, len(panel._scene_faces()))
+        assert abs(float(np.asarray(panel._plane_ref["n"]) @ nrm)) == pytest.approx(1.0, abs=1e-9)
+        ray = shoot_at((0.06, 0.05, 0.0))
+        assert tool.ghost["ok"], tool.ghost["text"]
+        panel.pick(*ray)
+        sheets = [x for x in vp.scene.groups if ui.is_sheet(x)]
+        assert len(sheets) == 2, how
+        # the cut lies on the face's plane
+        pa = ui.part_of(sheets[0]); P = np.asarray(pa["points"], float)
+        on = np.abs((P - [0.03, 0.2, 0.0]) @ nrm) < 1e-9
+        assert on.sum() >= 4
+        vp.history.undo(); _pump(app, 0.05)
+    panel.sy_axis.setCurrentIndex(0)
