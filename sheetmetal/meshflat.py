@@ -13,7 +13,20 @@ Edges where the surface folds sharply are its bend lines.
 The part dict (``ext["sheetmetal"]``):
 
     {"v": 1, "kind": "surface", "t": 0.002, "material": "steel", "k": 0.44,
-     "r": 0.002, "flat": False, "points": [[x, y, z], ...], "tris": [[i, j, k], ...]}
+     "r": 0.002, "flat": False, "points": [[x, y, z], ...], "tris": [[i, j, k], ...],
+     "side": "neutral"}
+
+``side`` says where the drawn surface lies in the thickness:
+
+* ``"neutral"`` (old parts): the surface is the neutral fibre; its sharp edges get no
+  bend correction.
+* ``"mid"``: the surface is the middle of the sheet; ``"pos"``: one face of it, the metal
+  on the side the normals point to (the arrow); ``"neg"``: the other face.
+
+For the last three the drawn surface is moved to the middle of the sheet (the faces'
+planes moved, sharp edges mitred), then laid flat; every sharp edge is a real bend of
+the inner radius ``r``: the flat pattern gets its bend allowance less the two setbacks of
+the middle skin, ``BA − 2 (r + t/2) tan(φ/2)``, across the bend line.
 """
 from __future__ import annotations
 
@@ -25,6 +38,7 @@ import numpy as np
 from . import rules
 
 BEND_DEG = 20.0          # a fold sharper than this is a bend line; gentler: a rolled zone
+SIDES = ("neutral", "mid", "pos", "neg")
 
 
 def _newell(P):
@@ -111,13 +125,133 @@ def _normal(P, tri):
     return n / ln if ln > 0 else n
 
 
-def unfold(P, tris):
+_FULL = {}
+
+
+def full(part):
+    """The whole surface: with a live mirror plane (``part["mirror"]``), the half kept
+    and its mirror image welded along the plane; else the part itself."""
+    pl = part.get("mirror")
+    if not pl:
+        return part
+    P = np.asarray(part["points"], float)
+    key = (P.tobytes(), str(part["tris"]), str(pl))
+    hit = _FULL.get(key)
+    if hit is None:
+        n = np.asarray(pl["n"], float); o = np.asarray(pl["o"], float)
+        R = P - 2.0 * np.outer((P - o) @ n, n)
+        polys = [[P[i] for i in t] for t in part["tris"]] + [[R[i] for i in t[::-1]] for t in part["tris"]]
+        size = float(np.ptp(P, axis=0).max()) or 1.0
+        Q, tris = weld(polys, tol=max(1e-6 * size, 1e-9))
+        hit = (Q.tolist(), [list(t) for t in tris])
+        if len(_FULL) > 16:
+            _FULL.clear()
+        _FULL[key] = hit
+    q = dict(part)
+    q.pop("mirror", None)
+    q["points"], q["tris"] = hit
+    return q
+
+
+def seam_keys(part):
+    """The edges the flat pattern opens along (``part["seams"]``: 3D segments): every edge
+    of the mesh lying on one of them."""
+    segs = part.get("seams") or []
+    if not segs:
+        return set()
+    P = np.asarray(part["points"], float)
+    size = float(np.ptp(P, axis=0).max()) or 1.0
+    tol = 1e-6 * size
+    out = set()
+    S = [(np.asarray(a, float), np.asarray(b, float)) for a, b in segs]
+
+    def on(q):
+        for a, b in S:
+            d = b - a; L2 = float(d @ d)
+            u = 0.0 if L2 < 1e-30 else min(1.0, max(0.0, float((q - a) @ d) / L2))
+            if np.linalg.norm(q - (a + u * d)) < tol:
+                return True
+        return False
+    hit = [on(q) for q in P]
+    for key, ts in _edges([tuple(t) for t in part["tris"]]).items():
+        if len(ts) == 2 and hit[key[0]] and hit[key[1]] and on((P[key[0]] + P[key[1]]) / 2):
+            out.add(key)
+    return out
+
+
+def side_of(part):
+    s = part.get("side", "neutral")
+    return s if s in SIDES else "neutral"
+
+
+def mitre_normals(P, tris):
+    """Per vertex: the move that shifts every face plane round it by 1 along its normal
+    (the faces' own normals, as oriented); at a sharp edge, the mitre."""
+    P = np.asarray(P, float)
+    lists = [[] for _ in range(len(P))]
+    for t in tris:
+        a, b, c = (P[i] for i in t)
+        n = np.cross(b - a, c - a); ln = np.linalg.norm(n)
+        if ln < 1e-18:
+            continue
+        n = n / ln
+        for i in t:
+            if all(float(n @ m) < 0.99999 for m in lists[i]):
+                lists[i].append(n)
+    X = np.zeros_like(P)
+    for i, ns in enumerate(lists):
+        if not ns:
+            continue
+        A = np.array(ns)
+        x = np.linalg.pinv(A, rcond=1e-3) @ np.ones(len(ns))
+        ln = float(np.linalg.norm(x))
+        if ln > 3.0:
+            x *= 3.0 / ln
+        X[i] = x
+    return X
+
+
+def middle_points(part):
+    """The surface moved to the middle of the sheet (as ``side`` says)."""
+    part = full(part)
+    P = np.asarray(part["points"], float)
+    side = side_of(part)
+    if side in ("neutral", "mid"):
+        return P
+    t = float(part["t"])
+    s = t / 2 if side == "pos" else -t / 2
+    return P + s * mitre_normals(P, orient(P, part["tris"]))
+
+
+def bend_delta(part, angle):
+    """What a sharp bend of ``angle`` adds across its line, laid flat from the middle skin."""
+    if side_of(part) == "neutral":
+        return 0.0
+    t = float(part["t"]); r = float(part.get("r", t))
+    phi = min(abs(float(angle)), math.radians(175.0))
+    k = float(part.get("k", 0.44))
+    return rules.bend_allowance(phi, r, t, k) - 2 * (r + t / 2) * math.tan(phi / 2)
+
+
+def bend_shifts(part):
+    """``{(i, j): delta}`` for every sharp bend of the part (none for ``neutral``)."""
+    if side_of(part) == "neutral":
+        return {}
+    return {(min(i, j), max(i, j)): bend_delta(part, a) for i, j, a in bends(part)}
+
+
+def unfold(P, tris, shifts=None, seams=None):
     """Lay the triangles flat: ``{"uv": (T, 3, 2) corner positions, "tree": set of edges,
     "mismatch": largest disagreement (m) across the edges not in the tree,
-    "pieces": number of separate pieces}``."""
+    "pieces": number of separate pieces, "lines": {edge: (a, b)} the bend lines}``.
+    ``shifts``: ``{edge: delta}`` — across those edges the flat pattern grows by delta
+    (shrinks if negative): what lies beyond moves away, the faces before reach out to it."""
     P = np.asarray(P, float)
     T = len(tris)
     by = _edges(tris)
+    shifts = shifts or {}
+    seams = seams or set()
+    crossings = []
     uv = np.zeros((T, 3, 2)); done = np.zeros(T, bool)
     tree = set()
     area = [np.linalg.norm(np.cross(P[b] - P[a], P[c] - P[a])) for a, b, c in tris]
@@ -140,7 +274,7 @@ def unfold(P, tris):
                 p, q = tv[k_], tv[(k_ + 1) % 3]
                 key = (min(p, q), max(p, q))
                 nb = [x for x in by[key] if x != ti]
-                if len(by[key]) != 2 or done[nb[0]]:
+                if len(by[key]) != 2 or done[nb[0]] or key in seams:
                     continue
                 tj = nb[0]; uj = tris[tj]
                 r = [x for x in uj if x not in (p, q)][0]
@@ -153,26 +287,74 @@ def unfold(P, tris):
                 u = (Pq - Pp) / d; v = np.array([-u[1], u[0]])
                 side = np.sign(np.dot(other - Pp, v)) or 1.0
                 Pr = Pp + u * x - side * v * y             # across the edge from the parent
-                pos = {p: Pp, q: Pq, r: Pr}
+                dl = shifts.get(key, 0.0)
+                if dl:
+                    w = -side * v                          # toward the far side
+                    crossings.append((key, ti, tj, dl, w))
+                    pos = {p: Pp + dl * w, q: Pq + dl * w, r: Pr + dl * w}
+                else:
+                    pos = {p: Pp, q: Pq, r: Pr}
                 uv[tj] = [pos[i] for i in uj]
                 done[tj] = True; tree.add(key)
                 dq.append(tj)
+    lines = {}
+    if crossings:
+        # the faces before each bend reach out to the faces beyond: their corners on the
+        # bend line move by delta (a face is the triangles joined by edges that are no bend)
+        region = list(range(T))
+
+        def find(i):
+            while region[i] != i:
+                region[i] = region[region[i]]; i = region[i]
+            return i
+        for key, ts in by.items():
+            if len(ts) == 2 and key not in shifts:
+                a_, b_ = find(ts[0]), find(ts[1])
+                if a_ != b_:
+                    region[a_] = b_
+        groups = {}
+        for i in range(T):
+            groups.setdefault(find(i), []).append(i)
+        between = {}                                       # (face, face) -> the bend's edges
+        for key in shifts:
+            ts = by.get(key, [])
+            if len(ts) == 2:
+                ra, rb = find(ts[0]), find(ts[1])
+                between.setdefault((ra, rb), []).append(key)
+                between.setdefault((rb, ra), []).append(key)
+        moved = set()
+        for _key, ti, tj, dl, w in crossings:
+            A, B = find(ti), find(tj)
+            if (A, B) in moved:                            # once per bend, however many edges crossed
+                continue
+            moved.add((A, B))
+            keys = between.get((A, B), [])
+            on = {v for k2 in keys for v in k2}
+            for tk in groups[A]:
+                for m in range(3):
+                    if tris[tk][m] in on:
+                        uv[tk][m] = uv[tk][m] + dl * w
+            for k2 in keys:
+                ta = [x for x in by[k2] if find(x) == A][0]
+                i0, i1 = list(tris[ta]).index(k2[0]), list(tris[ta]).index(k2[1])
+                lines[k2] = (uv[ta][i0] - dl * w / 2, uv[ta][i1] - dl * w / 2)
     worst = 0.0
     for key, ts in by.items():
-        if len(ts) != 2 or key in tree:
+        if len(ts) != 2 or key in tree or key in seams:
             continue
         t0, t1 = ts
         for vi in key:
             a0 = uv[t0][list(tris[t0]).index(vi)]; a1 = uv[t1][list(tris[t1]).index(vi)]
             worst = max(worst, float(np.linalg.norm(a0 - a1)))
-    return {"uv": uv, "tree": tree, "mismatch": worst, "pieces": pieces}
+    return {"uv": uv, "tree": tree, "mismatch": worst, "pieces": pieces, "lines": lines}
 
 
 def flat_mesh(part):
     """The flat pattern welded: ``(points (V, 2), triangles)`` (corners that the unfolding
     put at the same place share one point; a cut seam keeps two)."""
-    P = np.asarray(part["points"], float); tris = [tuple(t) for t in part["tris"]]
-    res = unfold(P, tris)
+    part = full(part)
+    P = middle_points(part); tris = [tuple(t) for t in part["tris"]]
+    res = unfold(P, tris, bend_shifts(part), seam_keys(part))
     pts = []; key = {}; out = []
     scale = max(float(np.ptp(P, axis=0).max()), 1e-9)
     for ti in range(len(tris)):
@@ -196,10 +378,12 @@ def flat_mesh(part):
 def bends(part, bend_deg=BEND_DEG):
     """``[(i, j, angle)]``: edges between two faces folded by more than ``bend_deg``
     (the bend lines), angle in radians, signed (+: the surface folds towards its normal)."""
+    part = full(part)
     P = np.asarray(part["points"], float); tris = [tuple(t) for t in orient(P, part["tris"])]
+    seams = seam_keys(part)
     out = []
     for (i, j), ts in _edges(tris).items():
-        if len(ts) != 2:
+        if len(ts) != 2 or (i, j) in seams:
             continue
         n0, n1 = _normal(P, tris[ts[0]]), _normal(P, tris[ts[1]])
         ang = math.acos(max(-1.0, min(1.0, float(np.dot(n0, n1)))))
@@ -234,6 +418,26 @@ def orient(P, tris):
     return tris
 
 
+def orientable(tris):
+    """False when the surface cannot be turned one way (a Möbius strip)."""
+    tt = orient(None, tris)
+    seen = {}
+    for t in tt:
+        for k_ in range(3):
+            e = (t[k_], t[(k_ + 1) % 3])
+            if e in seen:
+                return False
+            seen[e] = True
+    return True
+
+
+def flip(part):
+    """The part with every face turned over (the arrow the other way)."""
+    q = dict(part)
+    q["tris"] = [list(t)[::-1] for t in part["tris"]]
+    return q
+
+
 def _normals(P, tris):
     N = np.zeros_like(P)
     for t in tris:
@@ -247,18 +451,24 @@ def solid(part):
     from .loft import offset_scale
     from .model import thicken
     t = float(part["t"])
+    part = full(part)
     if part.get("flat"):
         P, tris = flat_placed(part)
         N = np.tile([0.0, 0.0, 1.0], (len(P), 1))
         return thicken(P, N, tris, t)
-    P = np.asarray(part["points"], float)
+    P = middle_points(part)
     tris = orient(P, part["tris"])
-    N = _normals(P, tris)
-    return thicken(P, N, tris, t, offset_scale(P, N, tris))
+    if side_of(part) == "neutral":
+        N = _normals(P, tris)
+        return thicken(P, N, tris, t, offset_scale(P, N, tris))
+    M = mitre_normals(P, tris)
+    ln = np.linalg.norm(M, axis=1, keepdims=True); ln[ln < 1e-18] = 1
+    return thicken(P, M / ln, tris, t, ln[:, 0])
 
 
 def flat_placed(part):
     """The flat pattern lying on the lowest level of the surface, centred under it."""
+    part = full(part)
     pts, tris, _res = flat_mesh(part)
     P = np.asarray(part["points"], float)
     lo, hi = pts.min(0), pts.max(0)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.17
+
+- FR : tôle faite de faces — l'épaisseur se place au milieu des faces, du côté de la flèche ou à l'opposé (flèches sur la pièce, bouton Inverser la flèche) ; chaque arête vive devient un vrai pli du rayon intérieur : le développé reçoit la longueur de pli moins les retraits de la peau du milieu, et le DXF note le rayon. « Fibre neutre, sans correction » reste le comportement des pièces existantes. Les faces qui ne s'orientent pas (ruban de Möbius) sont refusées.
+- FR : nouvelle section Symétrie, coupe, soudage : plan de symétrie en direct (une moitié gardée, l'autre en miroir, soudées le long du plan ; les perçages posés sur une moitié se voient sur les deux ; Figer / Retirer la symétrie), couper une tôle par un plan (deux pièces), souder les tôles sélectionnées, ouvrir ou refermer une arête au développé. Une tôle fermée sur elle-même (trémie) s'ouvre d'elle-même le long du plan ou de la soudure. Plans en travers des axes, avec aperçu et cotes saisissables.
+- EN: sheet from faces — the thickness goes on the middle of the faces, on the arrow's side or away from it (arrows on the part, Flip the arrow button); every sharp edge becomes a real bend of the inner radius: the flat pattern gets the bend allowance less the middle skin's setbacks, and the DXF notes the radius. "Neutral fibre, no bend correction" stays the behaviour of existing parts. Faces that cannot be turned one way (Möbius strip) are refused.
+- EN: a new Symmetry, cut, weld section: live symmetry plane (one half kept, the other mirrored, welded along the plane; holes placed on one half show on both; Make final / Remove), cut a sheet by a plane (two parts), weld the selected sheets, open or close an edge in the flat pattern. A sheet closed round on itself (hopper) opens by itself along the plane or the weld. Planes across the axes, with preview and typed dimensions.
+
 ## 0.3.16
 
 - FR : nouvelle section Découpes et trois outils dans la barre, avec aperçu et cotes saisissables :

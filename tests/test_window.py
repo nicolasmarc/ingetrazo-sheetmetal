@@ -525,6 +525,7 @@ def test_faces_with_holes_become_a_sheet_with_its_holes(win):
     m.add_face([V(0, 0, 0), V(0.3, 0, 0), V(0.3, 0.2, 0), V(0.2, 0.2, 0), V(0.2, 0.1, 0), V(0, 0.1, 0)][::1], [hole[::-1]])
     m.add_face([V(0.3, 0, 0), V(0.3, 0, 0.05), V(0.3, 0.2, 0.05), V(0.3, 0.2, 0)])
     vp.scene.version += 1
+    panel.sf_side.setCurrentIndex(panel.sf_side.findData("neutral"))    # the faces as the neutral fibre
     g = panel.convert_faces(); _pump(app, 0.05)
     part = ui.part_of(g)
     r = ui.MF.report(part)
@@ -993,3 +994,55 @@ def test_cut_tools_corner_notch_lance_with_typed_values(win):
     assert mid[0] - min(q[0] for q in P) == pytest.approx(0.08)
     assert any(int(h["panel"]) == ln[0]["id"] for h in p2.get("holes", []))
     assert ui.M.checks(p2) == []
+
+
+def test_symmetry_cut_weld_and_thickness_side_in_the_window(win):
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    a, b, W = 0.1, 0.06, 0.2
+    polys = [[(-W / 2, 0, 0), (W / 2, 0, 0), (W / 2, a, 0), (-W / 2, a, 0)][::-1],
+             [(-W / 2, 0, 0), (-W / 2, 0, b), (W / 2, 0, b), (W / 2, 0, 0)][::-1],
+             [(-W / 2, a, 0), (W / 2, a, 0), (W / 2, a, b), (-W / 2, a, b)][::-1]]
+    part = ui.MF.new_surface(polys, t=0.002); part["side"] = "mid"
+    g = ui.new_group(part, "U"); vp.scene.groups.append(g); vp.scene.version += 1
+    vp.scene.selection.add(g); panel.refresh(); _pump(app, 0.05)
+    # thickness side from the panel, then the arrow flipped
+    panel.sf_side.setCurrentIndex(panel.sf_side.findData("pos")); _pump(app, 0.05)
+    assert ui.part_of(g)["side"] == "pos"
+    t0 = ui.part_of(g)["tris"][0]
+    panel._surface_flip(); assert ui.part_of(g)["tris"][0] == t0[::-1]
+    side, arrows = tool._side_arrows(ui.part_of(g))
+    assert side == "pos" and len(arrows) == 3
+    # live symmetry across X, typed 100 from the left end: the plane at x = 0
+    panel.sy_axis.setCurrentIndex(0); panel.sy_other.setChecked(False)
+    panel.arm("mirror")
+    pnt = np.array([0.06, 0.05, 0.0])
+    tool.last_ray = (pnt + np.array([0, 0, 2.0]), np.array([0, 0, -1.0]))
+    tool.ghost = panel.ghost(*tool.last_ray)
+    assert tool.ghost["ok"] and len(tool.ghost["dims"]) == 2, tool.ghost["text"]
+    _type_len(app, vp, ui, 0.1); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    pm = ui.part_of(g)
+    assert pm.get("mirror") and pm["mirror"]["o"][0] == pytest.approx(0.0)
+    assert ui.MF.report(pm)["pieces"] == 1
+    panel.bake_mirror(); assert "mirror" not in ui.part_of(g)
+    # cut at 50 from the left end: two groups, then welded back into one
+    vp.scene.selection.clear(); vp.scene.selection.add(g)
+    panel.arm("cut")
+    tool.last_ray = (pnt + np.array([0, 0, 2.0]), np.array([0, 0, -1.0]))
+    tool.ghost = panel.ghost(*tool.last_ray)
+    _type_len(app, vp, ui, 0.05); _key(app, vp, Qt.Key_Return); _key(app, vp, Qt.Key_Return)
+    sheets = [x for x in vp.scene.groups if ui.is_sheet(x)]
+    assert len(sheets) == 2
+    xs = sorted(max(q[0] for q in ui.part_of(x)["points"]) for x in sheets)
+    assert xs[0] == pytest.approx(-0.05)
+    vp.scene.selection.clear()
+    for x in sheets:
+        vp.scene.selection.add(x)
+    panel.weld_selected(); _pump(app, 0.05)
+    sheets = [x for x in vp.scene.groups if ui.is_sheet(x)]
+    assert len(sheets) == 1 and ui.MF.report(ui.part_of(sheets[0]))["pieces"] == 1
+    vp.history.undo(); _pump(app, 0.05)
+    assert len([x for x in vp.scene.groups if ui.is_sheet(x)]) == 2
+    panel.sf_side.setCurrentIndex(panel.sf_side.findData("mid"))

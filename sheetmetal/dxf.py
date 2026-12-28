@@ -140,6 +140,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             _label(fa[s], fb[s], h, bend_text(ang, is_up, labels), out)
         return out
     if part.get("kind") == "surface":
+        part = MF.full(part)
         pts, tris, res = MF.flat_mesh(part)
         _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), tris)])
         P = np.asarray(part["points"], float)
@@ -157,6 +158,11 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             t0, t1 = ts
             T0 = src[t0]; uv0 = res["uv"][t0]
             a = uv0[list(T0).index(i)]; b = uv0[list(T0).index(j)]
+            line = res.get("lines", {}).get((min(i, j), max(i, j)))
+            if line is not None:                       # a real bend: its middle line
+                a, b = line
+                if float((b - a) @ (uv0[list(T0).index(j)] - uv0[list(T0).index(i)])) < 0:
+                    a, b = b, a
             # the face the flat pattern shows: the 3D normal of t0 as drawn
             n0 = np.cross(P[T0[1]] - P[T0[0]], P[T0[2]] - P[T0[0]])
             n0 = n0 / max(np.linalg.norm(n0), 1e-30)
@@ -166,7 +172,10 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             c1 = sum(P[x] for x in src[t1]) / 3
             is_up = float((c1 - P[i]) @ n0) > 0
             (out["bend"] if math.degrees(abs(ang)) >= MF.BEND_DEG else out["brake"]).append((a, b))
-            _label(a, b, h, bend_text(ang, is_up, labels), out)
+            txt = bend_text(ang, is_up, labels)
+            if line is not None:
+                txt += f" R{float(part.get('r', t)) * per_metre:.4g}"
+            _label(a, b, h, txt, out)
         return out
     pts, loops, lines = M.flat_pieces(part)
     _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)])

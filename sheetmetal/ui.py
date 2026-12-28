@@ -24,6 +24,7 @@ import numpy as np
 
 from . import cuts as CU
 from . import loft as LO
+from . import symmetry as SY
 from . import meshflat as MF
 from . import model as M
 from . import features as FT
@@ -226,6 +227,10 @@ def transform_part(part, R, t):
         b["origin"] = P(b["origin"]); b["u"] = D(b["u"]); b["v"] = D(b["v"])
     elif kind == "surface":
         p["points"] = [P(q) for q in p["points"]]
+        if p.get("mirror"):
+            p["mirror"] = {"o": P(p["mirror"]["o"]), "n": D(p["mirror"]["n"])}
+        if p.get("seams"):
+            p["seams"] = [[P(a), P(b)] for a, b in p["seams"]]
     elif kind == "loft":
         if "bottom3" not in p:                              # parametric: becomes drawn outlines
             A, _nA, B, _nB = LO.sections(p)
@@ -797,7 +802,7 @@ class Tool:
         self.vp.update()
         return True
 
-    DIM_MODES = ("hole", "form", "gusset", "rib", "corner", "notch", "lance")
+    DIM_MODES = ("hole", "form", "gusset", "rib", "corner", "notch", "lance", "mirror", "cut")
 
     def take_keys(self):
         """With a placing tool armed and the pointer over the view, what is typed goes to
@@ -1048,6 +1053,25 @@ class Tool:
         p.setRenderHint(p.RenderHint.Antialiasing)
         if part.get("flat"):
             self._paint_flat_lines(g, part, p)
+        elif part.get("kind") == "surface":
+            self._paint_side_arrows(g, part, p)
+            if part.get("mirror"):
+                from PySide6.QtCore import QPointF
+                from PySide6.QtGui import QColor, QPen
+                from PySide6.QtCore import Qt as _Qt
+                pen = QPen(QColor("#7048e8"), 1.6); pen.setStyle(_Qt.DashDotLine); p.setPen(pen)
+                for q0, q1 in SY.mirror_lines(part):
+                    xy, fr = self.px([q0, q1])
+                    if fr[0] and fr[1]:
+                        p.drawLine(QPointF(*xy[0]), QPointF(*xy[1]))
+            if part.get("seams"):
+                from PySide6.QtCore import QPointF
+                from PySide6.QtGui import QColor, QPen
+                p.setPen(QPen(QColor("#e8590c"), 2.6))
+                for q0, q1 in part["seams"]:
+                    xy, fr = self.px([q0, q1])
+                    if fr[0] and fr[1]:
+                        p.drawLine(QPointF(*xy[0]), QPointF(*xy[1]))
         picks = {(x["kind"], x["pid"], x["edge"]) for x in self.picked}
         for h in self.handles(g):
             a, b, front = self._screen(h)
@@ -1121,6 +1145,70 @@ class Tool:
     def _same(h1, h2):
         keys = ("kind", "pid", "edge", "fid", "sign", "vertex")
         return all(h1.get(k) == h2.get(k) for k in keys)
+
+    def _side_arrows(self, part):
+        """Where the metal goes, a few arrows ``(foot, tip)`` in 3D (none for the neutral
+        fibre): one on the largest triangle of each face, at most 8."""
+        key = (id(part), self.vp.scene.version if self.vp is not None else 0)
+        if getattr(self, "_arrow_key", None) == key:
+            return self._arrows
+        side = MF.side_of(part)
+        out = []
+        if side != "neutral":
+            P = np.asarray(part["points"], float)
+            tris = MF.orient(P, part["tris"])
+            sharp = {(min(i, j), max(i, j)) for i, j, _a in MF.bends(part)}
+            region = list(range(len(tris)))
+
+            def find(i):
+                while region[i] != i:
+                    region[i] = region[region[i]]; i = region[i]
+                return i
+            for key_, ts in MF._edges(tris).items():
+                if len(ts) == 2 and key_ not in sharp:
+                    a_, b_ = find(ts[0]), find(ts[1])
+                    if a_ != b_:
+                        region[a_] = b_
+            best = {}
+            for ti, t3 in enumerate(tris):
+                a, b, c = (P[i] for i in t3)
+                n = np.cross(b - a, c - a); ar = float(np.linalg.norm(n))
+                r_ = find(ti)
+                if ar > best.get(r_, (0.0,))[0]:
+                    best[r_] = (ar, (a + b + c) / 3, n / max(ar, 1e-30))
+            size = float(np.ptp(P, axis=0).max()) or 1.0
+            L = 0.08 * size
+            for _ar, c, n in sorted(best.values(), key=lambda x: -x[0])[:8]:
+                if side == "pos":
+                    out.append((c, c + n * L))
+                elif side == "neg":
+                    out.append((c, c - n * L))
+                else:
+                    out.append((c - n * L / 2, c + n * L / 2))
+        self._arrow_key = key; self._arrows = (side, out)
+        return self._arrows
+
+    def _paint_side_arrows(self, g, part, p):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QPen
+        try:
+            side, arrows = self._side_arrows(part)
+        except Exception:                                    # noqa: BLE001
+            return
+        col = QColor("#7048e8")
+        for foot, tip in arrows:
+            xy, fr = self.px([foot, tip])
+            if not (fr[0] and fr[1]):
+                continue
+            a = np.asarray(xy[0], float); b = np.asarray(xy[1], float)
+            d = b - a; ln = float(np.linalg.norm(d))
+            if ln < 4:
+                continue
+            d /= ln; n = np.array([-d[1], d[0]])
+            p.setPen(QPen(col, 2.4)); p.drawLine(QPointF(*a), QPointF(*b))
+            for end, sgn in ((b, 1.0), (a, -1.0)) if side == "mid" else ((b, 1.0),):
+                h1 = end - sgn * d * 9 + n * 5; h2 = end - sgn * d * 9 - n * 5
+                p.drawLine(QPointF(*end), QPointF(*h1)); p.drawLine(QPointF(*end), QPointF(*h2))
 
     def _paint_flat_lines(self, g, part, p):
         from PySide6.QtCore import QPointF, Qt
@@ -1555,6 +1643,23 @@ def make_panel(app):
                 box.currentIndexChanged.connect(
                     lambda _i, b=box, k=k: _QS().setValue(k, b.currentData()))
             row.addWidget(self.bstyle); row.addWidget(self.bmeasure)
+            row = QHBoxLayout(); gl.addLayout(row)
+            row.addWidget(QLabel(T("Sheet from faces: thickness")))
+            self.sf_side = QComboBox()
+            self.sf_side.addItem(T("On the middle"), "mid")
+            self.sf_side.addItem(T("On the arrow's side"), "pos")
+            self.sf_side.addItem(T("Away from the arrow"), "neg")
+            self.sf_side.addItem(T("Neutral fibre, no bend correction"), "neutral")
+            self.sf_side.setToolTip(T("Where the drawn faces lie in the sheet. The arrows on the part show "
+                                      "the side. Each sharp edge is then a real bend of the inner radius: "
+                                      "the flat pattern gets its bend allowance less the setbacks."))
+            i_ = self.sf_side.findData(_QS().value("sheetmetal/surface_side", "mid") or "mid")
+            self.sf_side.setCurrentIndex(i_ if i_ >= 0 else 0)
+            self.sf_flip = QPushButton(T("Flip the arrow"))
+            self.sf_flip.setToolTip(T("Turns the faces over: the metal goes to the other side."))
+            row.addWidget(self.sf_side); row.addWidget(self.sf_flip)
+            self.sf_side.currentIndexChanged.connect(lambda *_a: self._surface_side())
+            self.sf_flip.clicked.connect(lambda *_a: self._surface_flip())
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -1692,6 +1797,50 @@ def make_panel(app):
             self.btn_lance.setToolTip(T("A U cut in the face, the tongue folded out along its bend line. "
                                         "The dimensions go to the middle of the bend line."))
             f.addRow(self.btn_lance)
+
+            # symmetry, cut, weld (sheets from faces)
+            g, f = self._section(T("Symmetry, cut, weld"), "symmetry", QFormLayout, False); lay.addWidget(g)
+            self.sy_axis = QComboBox()
+            self.sy_axis.addItem(T("Across the red axis (X)"), 0)
+            self.sy_axis.addItem(T("Across the green axis (Y)"), 1)
+            self.sy_axis.addItem(T("Across the blue axis (Z)"), 2)
+            self.sy_axis.setToolTip(T("The plane stands across this axis; it goes through the point "
+                                      "under the pointer, snaps to the part's middle, or where the "
+                                      "typed dimension says."))
+            f.addRow(T("Plane"), self.sy_axis)
+            self.sy_other = QCheckBox(T("Keep the smaller side"))
+            self.sy_other.setToolTip(T("Live symmetry keeps the larger side of the plane and mirrors it; "
+                                       "tick to keep the other one."))
+            f.addRow(self.sy_other)
+            self.btn_mirror = QPushButton(icon("mirror"), T("Live symmetry: click the sheet"))
+            self.btn_mirror.setToolTip(T("A sheet made from faces becomes symmetric about the plane: one half "
+                                         "is kept, the other is its mirror image, welded along the plane. "
+                                         "Holes and settings on one half show on both."))
+            f.addRow(self.btn_mirror)
+            row = QHBoxLayout()
+            self.btn_bake = QPushButton(T("Make the symmetry final"))
+            self.btn_bake.setToolTip(T("One sheet, both halves for good: the plane is gone."))
+            self.btn_unmirror = QPushButton(T("Remove the symmetry"))
+            self.btn_unmirror.setToolTip(T("Keeps only the half that was modelled."))
+            row.addWidget(self.btn_bake); row.addWidget(self.btn_unmirror); f.addRow(row)
+            self.btn_cut = QPushButton(icon("cut"), T("Cut by a plane: click the sheet"))
+            self.btn_cut.setToolTip(T("Splits a sheet made from faces in two parts along the plane."))
+            f.addRow(self.btn_cut)
+            self.btn_weld = QPushButton(icon("weld"), T("Weld the selected sheets"))
+            self.btn_weld.setToolTip(T("Sheets made from faces whose borders meet become one sheet "
+                                       "(one flat pattern, if it lies flat without overlapping)."))
+            f.addRow(self.btn_weld)
+            self.btn_mirror.clicked.connect(lambda *_a: self.arm("mirror"))
+            self.btn_cut.clicked.connect(lambda *_a: self.arm("cut"))
+            self.btn_bake.clicked.connect(lambda *_a: self.bake_mirror())
+            self.btn_unmirror.clicked.connect(lambda *_a: self.remove_mirror())
+            self.btn_seam = QPushButton(icon("seam"), T("Open or close an edge in the flat pattern"))
+            self.btn_seam.setToolTip(T("A sheet that closes round on itself (a hopper, a tube) needs a seam "
+                                       "to lie flat: click the edge where it opens (the weld). "
+                                       "Click it again to close it."))
+            f.addRow(self.btn_seam)
+            self.btn_seam.clicked.connect(lambda *_a: self.arm("seam"))
+            self.btn_weld.clicked.connect(lambda *_a: self.weld_selected())
 
             # forming: louvres, embosses
             g, f = self._section(T("Forming"), "forming", QFormLayout, False); lay.addWidget(g)
@@ -1993,6 +2142,12 @@ def make_panel(app):
                 return None
             s = self.settings()
             part = self._k_into(MF.new_surface(polys, t=s["t"], material=s["material"], k=s["k"]))
+            part["r"] = s["r"] if s["r"] > 0 else part["r"]
+            part["side"] = self.sf_side.currentData() or "mid"
+            if not MF.orientable(part["tris"]):
+                self.info.setText(T("These faces cannot all be turned one way (like a Möbius strip): "
+                                    "there is no inside or outside to put the thickness on."))
+                return None
             g = new_group(part, T("Sheet {t}", t=fmt_fine(s["t"])))
             vp = self.app.viewport
 
@@ -2366,6 +2521,9 @@ def make_panel(app):
                                "Two plates selected: the hinge joins them."),
                    "hem": T("Click near a free edge: it gets the hem (Esc: cancel)."),
                    "corner": T("Click near a corner of a face (Esc: cancel)."),
+                   "mirror": T("Click a sheet made from faces where the symmetry plane goes (Esc: cancel)."),
+                   "seam": T("Click near the edge to open or close (Esc: cancel)."),
+                   "cut": T("Click a sheet made from faces where it is to be cut (Esc: cancel)."),
                    "notch": T("Click near a free edge: it gets the notch (Esc: cancel)."),
                    "lance": T("Click on a flat face: the lanced tab goes there (Esc: cancel)."),
                    "jog": T("Click near a free edge: it gets the jog (Esc: cancel)."),
@@ -2395,6 +2553,12 @@ def make_panel(app):
                     h = FT.ray_tris([T3 for T3, _T2 in LO.facets(part)], O, D)
                 else:
                     h = FT.ray_surface(part, O, D)
+                    if part.get("mirror"):                   # the mirror image answers for the half
+                        n_ = np.asarray(part["mirror"]["n"], float)
+                        D_ = np.asarray(D, float); D2 = D_ - 2 * float(D_ @ n_) * n_
+                        h2 = FT.ray_surface(part, SY.reflect(np.asarray(O, float), part["mirror"]), D2)
+                        if h2 is not None and (h is None or h2[0] < h[0]):
+                            h = h2
                 if h is not None and (best is None or h[0] < best[2][0]):
                     best = (g, part, h)
             return best
@@ -2403,8 +2567,8 @@ def make_panel(app):
             col = "#c0392b" if bad else "#1a7f4b"
             self.info.setText(f"<span style='color:{col}'>" + text + "</span>")
 
-        TOOL_SECTIONS = ("new", "material", "loft", "holes", "reinf", "edges", "cuts", "forming", "assembly",
-                         "rules")
+        TOOL_SECTIONS = ("new", "material", "loft", "holes", "reinf", "edges", "cuts", "symmetry", "forming",
+                         "assembly", "rules")
 
         def focus_section(self, key):
             """Open the settings a toolbar button needs and fold the other tool sections away,
@@ -2531,6 +2695,25 @@ def make_panel(app):
                     self._say(plan["why"] if plan else T("No flat face of a folded sheet part there."))
                     return None
                 self.tool.commit(plan["group"], plan["new"]); self.refresh()
+                return plan["group"]
+            if mode == "seam":
+                plan = self._plan_seam(O, D)
+                if plan is None or plan.get("why"):
+                    self._say(plan["why"] if plan else T("No sheet made from faces there."))
+                    return None
+                self.tool.commit(plan["group"], plan["new"]); self.refresh()
+                return plan["group"]
+            if mode in ("mirror", "cut"):
+                plan = self._plan_plane(O, D, mode)
+                if plan is None or plan.get("why"):
+                    self._say(plan["why"] if plan else T("No sheet made from faces there."))
+                    return None
+                if mode == "mirror":
+                    self.tool.commit(plan["group"], plan["new"])
+                else:
+                    self._add_part_with(plan["group"], plan["new"], plan["other"],
+                                        T("{name} (cut)", name=plan["group"].name or T("Sheet")))
+                self.refresh()
                 return plan["group"]
             if mode == "form":
                 plan = self._plan_forms(O, D)
@@ -2665,6 +2848,8 @@ def make_panel(app):
             side = 1.0 if float(np.asarray(D) @ n0) < 0 else -1.0
             lift = n0 * side * (float(part["t"]) / 2 + 1e-4)
             out["lines"] = [[a0 + q[0] * X + q[1] * Y + lift for q in FT.hole_outline(x)] for x in holes]
+            if part.get("mirror"):
+                out["lines"] += [[SY.reflect(q, part["mirror"]) for q in ln] for ln in out["lines"]]
             out.update(holes=holes, ti=h[1], point=pt, text=spec)
             return out
 
@@ -2842,6 +3027,215 @@ def make_panel(app):
             out["new"] = new
             return out
 
+        def _plan_plane(self, O, D, mode):
+            """The symmetry plane or the cut where the pointer is, on a sheet made from faces:
+            ``{"group", "new", ("other"), "why", "lines", "text", "dims"}``."""
+            best = None
+            for g in self._sheet_groups():
+                part = part_of(g)
+                if part.get("flat") or part.get("kind") != "surface":
+                    continue
+                full = MF.full(part)
+                P = np.asarray(full["points"], float)
+                h = FT.ray_tris([(P[i], P[j], P[k]) for i, j, k in full["tris"]], O, D)
+                if h is not None and (best is None or h[0] < best[3][0]):
+                    best = (g, part, P, h)
+            if best is None:
+                return None
+            g, part, P, h = best
+            k = int(self.sy_axis.currentData() or 0)
+            n = np.zeros(3); n[k] = 1.0
+            x = float(np.asarray(h[2], float)[k])
+            lo, hi = float(P[:, k].min()), float(P[:, k].max())
+            c2, dist = self._snap_row([(lo, 0.0), (hi, 0.0), (hi, 1.0), (lo, 1.0)], (x, 0.5), (1.0, 0.0))
+            x = float(c2[0])
+            pl = SY.plane(n * x, n)
+            out = {"group": g, "why": None, "dims": (dist[0], dist[1]), "text": ""}
+            # the plane, as a frame round the part
+            a, b = [i for i in range(3) if i != k]
+            m = 0.06 * max(float(np.ptp(P, axis=0).max()), 1e-6)
+            A0, A1 = P[:, a].min() - m, P[:, a].max() + m
+            B0, B1 = P[:, b].min() - m, P[:, b].max() + m
+
+            def pt(u, v):
+                q = np.zeros(3); q[k] = x; q[a] = u; q[b] = v
+                return q
+            out["lines"] = [[pt(A0, B0), pt(A1, B0), pt(A1, B1), pt(A0, B1), pt(A0, B0)]]
+            full = MF.full(part)
+            Pa, ta = SY.clip(P, full["tris"], pl, 1.0)
+            Pb, tb = SY.clip(P, full["tris"], pl, -1.0)
+            Aa = SY.area(Pa, ta) if ta else 0.0; Ab = SY.area(Pb, tb) if tb else 0.0
+            tot = max(Aa + Ab, 1e-30)
+            if ta:
+                out["lines"] += [[q0, q1] for q0, q1 in SY.mirror_lines({"points": Pa.tolist(), "tris": ta, "mirror": pl})]
+            if mode == "cut":
+                if not ta or not tb:
+                    out["why"] = T("The plane does not cross the sheet.")
+                    out["text"] = T("Cut")
+                    return out
+                pa, pb = SY.cut(part, pl)
+                out["new"], out["other"] = pa, pb
+                out["text"] = T("Cut in two: {a} % | {b} %", a=f"{100 * Aa / tot:.0f}", b=f"{100 * Ab / tot:.0f}")
+                return out
+            keep = 1.0 if (Aa >= Ab) != bool(self.sy_other.isChecked()) else -1.0
+            if (keep > 0 and not ta) or (keep < 0 and not tb):
+                keep = -keep                                 # all on one side: that side is the half
+            try:
+                out["new"] = SY.set_mirror(part, pl, keep)
+                out["new"] = SY.open_if_closed(out["new"], SY.mirror_lines(out["new"]))
+            except ValueError as e:
+                out["why"] = T("The kept half does not reach the plane: the two halves would not join.") \
+                    if str(e) == "mirror_apart" else T("Nothing left on that side of the plane.")
+                return out
+            kept = Aa if keep > 0 else Ab
+            if not ta or not tb:
+                out["text"] = T("Live symmetry: the sheet as modelled and its mirror image")
+            else:
+                out["text"] = T("Live symmetry: the half kept is {p} % of the sheet", p=f"{100 * kept / tot:.0f}")
+            if out["new"].get("seams"):
+                out["text"] += "\n" + T("Closed round: the flat pattern opens along the plane on one side.")
+            return out
+
+        def _plan_seam(self, O, D):
+            """The edge under the pointer opened in the flat pattern (or closed again)."""
+            best = None
+            for g in self._sheet_groups():
+                part = part_of(g)
+                if part.get("flat") or part.get("kind") != "surface":
+                    continue
+                full = MF.full(part)
+                P = np.asarray(full["points"], float)
+                h = FT.ray_tris([(P[i], P[j], P[k]) for i, j, k in full["tris"]], O, D)
+                if h is not None and (best is None or h[0] < best[4][0]):
+                    best = (g, part, full, P, h)
+            if best is None:
+                return None
+            g, part, full, P, h = best
+            tri = full["tris"][h[1]]; x = np.asarray(h[2], float)
+            by = MF._edges([tuple(t) for t in full["tris"]])
+
+            def dist(i, j):
+                a, b = P[i], P[j]; d = b - a
+                u = min(1.0, max(0.0, float((x - a) @ d) / max(float(d @ d), 1e-30)))
+                return float(np.linalg.norm(x - (a + u * d)))
+            edges = [(tri[k], tri[(k + 1) % 3]) for k in range(3)]
+            i, j = min(edges, key=lambda e: dist(*e))
+            out = {"group": g, "why": None, "lines": [[P[i], P[j]]], "text": ""}
+            if len(by.get((min(i, j), max(i, j)), [])) != 2:
+                out["why"] = T("That edge is already a border of the sheet."); return out
+            was = (min(i, j), max(i, j)) in MF.seam_keys(full)
+            q = SY.toggle_seam(part, P[i], P[j])
+            rp = MF.report(q)
+            state = (T("lies flat in one piece") if rp["mismatch"] < 1e-6 and not rp["overlaps"] and rp["pieces"] == 1
+                     else T("does not lie flat yet (gap {g})", g=fmt_fine(rp["mismatch"])) if rp["mismatch"] >= 1e-6
+                     else T("overlaps itself") if rp["overlaps"] else T("{n} pieces", n=rp["pieces"]))
+            out["text"] = (T("Close this edge again") if was else T("Open the flat pattern here")) + \
+                " · " + T("the flat pattern {s}", s=state)
+            out["new"] = q
+            return out
+
+        def _add_part_with(self, g, part, other, name):
+            """The group gets ``part`` and a new group holds ``other``: one step to undo."""
+            other_g = new_group(other, name)
+            try:
+                other_g.material = dict(getattr(g, "material", None) or other_g.material)
+            except Exception:                                # noqa: BLE001
+                pass
+            edit = make_edit_command(g, part)
+            Command = _command_base()
+
+            class AddPart(Command):
+                def do(self, scene):
+                    scene.groups.append(other_g); edit.do(scene)
+
+                def undo(self, scene):
+                    edit.undo(scene)
+                    if other_g in scene.groups:
+                        scene.groups.remove(other_g)
+                    try:
+                        scene.selection.discard(other_g)
+                    except Exception:                        # noqa: BLE001
+                        pass
+            vp = self.app.viewport
+            vp.history.execute(AddPart())
+            try:
+                vp.notify_scene_changed()
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.update()
+            return other_g
+
+        def bake_mirror(self):
+            done = 0
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "surface" and part.get("mirror"):
+                    self.tool.commit(g, SY.bake(part)); done += 1
+            if not done:
+                self._say(T("Select a sheet with a live symmetry first."))
+            self.refresh()
+            return done
+
+        def remove_mirror(self):
+            done = 0
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "surface" and part.get("mirror"):
+                    q = dict(part); q.pop("mirror", None)
+                    self.tool.commit(g, q); done += 1
+            if not done:
+                self._say(T("Select a sheet with a live symmetry first."))
+            self.refresh()
+            return done
+
+        def weld_selected(self):
+            """The selected sheets made from faces welded into the first one: one step."""
+            gs = [g for g in self.tool.groups() if part_of(g).get("kind") == "surface" and not part_of(g).get("flat")]
+            if len(gs) < 2:
+                self._say(T("Select two sheets made from faces (or more) whose borders meet."))
+                return None
+            part = part_of(gs[0])
+            joined = []
+            for o in gs[1:]:
+                joined += SY.weld_edges(part, part_of(o))
+                part, seam = SY.weld(part, part_of(o))
+                if seam == 0:
+                    self._say(T("{name} does not touch the others: nothing welded.", name=o.name or T("Sheet")))
+                    return None
+            part = SY.open_if_closed(part, joined)
+            first, rest = gs[0], gs[1:]
+            edit = make_edit_command(first, part)
+            Command = _command_base()
+
+            class Weld(Command):
+                def do(self, scene):
+                    edit.do(scene)
+                    for x in rest:
+                        if x in scene.groups:
+                            scene.groups.remove(x)
+                        try:
+                            scene.selection.discard(x)
+                        except Exception:                    # noqa: BLE001
+                            pass
+
+                def undo(self, scene):
+                    for x in rest:
+                        if x not in scene.groups:
+                            scene.groups.append(x)
+                    edit.undo(scene)
+            vp = self.app.viewport
+            vp.history.execute(Weld())
+            try:
+                vp.notify_scene_changed()
+            except Exception:                                # noqa: BLE001
+                pass
+            vp.update(); self.refresh()
+            rp = MF.report(part)
+            if rp["overlaps"] or rp["pieces"] > 1:
+                self._say(T("Welded. The flat pattern does not lie in one piece: cut it again where it "
+                            "may open (a seam)."))
+            return first
+
         def _plan_hinge1(self, O, D):
             """A hinge on the free edge nearest the click, with a new leaf beyond it."""
             hit = self._hit(O, D, ("folded",))
@@ -2961,6 +3355,19 @@ def make_panel(app):
                     return None
                 return {"lines": plan["lines"], "ok": not plan.get("why"),
                         "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""), "fill": True}
+            if mode == "seam":
+                plan = self._plan_seam(O, D)
+                if plan is None:
+                    return None
+                return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": False,
+                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else "")}
+            if mode in ("mirror", "cut"):
+                plan = self._plan_plane(O, D, mode)
+                if plan is None:
+                    return None
+                return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": False,
+                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""),
+                        "dims": plan.get("dims")}
             if mode in ("corner", "notch", "lance"):
                 plan = self._plan_cut(O, D, mode)
                 if plan is None:
@@ -3119,6 +3526,31 @@ def make_panel(app):
                     break
             return out
 
+        def _surface_side(self):
+            from PySide6.QtCore import QSettings
+            side = self.sf_side.currentData() or "mid"
+            QSettings().setValue("sheetmetal/surface_side", side)
+            if getattr(self, "_sf_sync", False):
+                return
+            done = 0
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "surface" and MF.side_of(part) != side:
+                    q = dict(part); q["side"] = side
+                    self.tool.commit(g, q); done += 1
+            if done:
+                self.refresh()
+
+        def _surface_flip(self):
+            done = 0
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "surface":
+                    self.tool.commit(g, MF.flip(part)); done += 1
+            if not done:
+                self._say(T("Select a sheet made from faces first."))
+            self.refresh()
+
         def report_of(self, part):
             if part.get("kind") == "loft":
                 rp = LO.report(part); rp.setdefault("bends", len(LO.rulings(part)[3]))
@@ -3202,6 +3634,13 @@ def make_panel(app):
             if part is None:
                 self.info.setText(T("Select a sheet part to see its flat pattern and handles."))
                 return
+            if part.get("kind") == "surface":
+                i_ = self.sf_side.findData(MF.side_of(part))
+                self._sf_sync = True
+                try:
+                    self.sf_side.setCurrentIndex(i_ if i_ >= 0 else 0)
+                finally:
+                    self._sf_sync = False
             try:
                 if part.get("kind") == "surface":
                     rp = MF.report(part)
@@ -3290,6 +3729,10 @@ TOOLBAR = (
     ("corner", "Corner: chamfer or round", "corner", "cuts", "corner"),
     ("notch", "Notch in an edge", "notch", "cuts", "notch"),
     ("lance", "Lanced tab", "lance", "cuts", "lance"),
+    ("mirror", "Live symmetry plane", "mirror", "symmetry", "mirror"),
+    ("cut", "Cut by a plane", "cut", "symmetry", "cut"),
+    ("weld", "Weld the selected sheets", "weld_selected", "symmetry", None),
+    ("seam", "Open or close an edge in the flat pattern", "seam", "symmetry", "seam"),
     ("gusset", "Welded gussets", "gusset", "reinf", "gusset"),
     ("rib", "Pressed ribs", "rib", "reinf", "rib"),
     None,
