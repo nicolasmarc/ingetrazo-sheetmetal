@@ -1306,3 +1306,35 @@ def test_making_a_folded_symmetry_final_keeps_handles_and_gussets(win):
     assert len(gus) == 2 and not any(ui.part_of(x).get("mirror") for x in gus)
     o = [np.asarray(ui.part_of(x)["base"]["origin"], float) for x in gus]
     assert float(ui.SY.signed(o[0], pl)) == pytest.approx(-float(ui.SY.signed(o[1], pl)), abs=1e-9)
+
+
+def test_picked_fold_arrows_keep_their_own_side(win):
+    """Ctrl + click the outer arrow of one edge and the inner arrow of another: dragging
+    folds each to the side picked; the other arrow of a picked edge switches it."""
+    app, w = win
+    from PySide6.QtCore import Qt
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    g = panel.create_plate(); _pump(app, 0.05)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    hs = [h for h in tool.handles(g) if h["kind"] == "fold"]
+    up0 = [h for h in hs if h["edge"] == 0 and h["sign"] > 0][0]
+    dn0 = [h for h in hs if h["edge"] == 0 and h["sign"] < 0][0]
+    dn2 = [h for h in hs if h["edge"] == 2 and h["sign"] < 0][0]
+
+    def ctrl(h):
+        _a, b, _f = tool._screen(h)
+        _mouse(app, vp, "press", b, Qt.ControlModifier); _mouse(app, vp, "release", b, Qt.ControlModifier)
+    ctrl(dn0); ctrl(dn2); ctrl(up0)                          # edge 0 switched to up
+    assert sorted((x["edge"], x["sign"] > 0) for x in tool.picked) == [(0, True), (2, False)]
+    vp.repaint(); _pump(app, 0.05)
+    a, b, _f = tool._screen(up0)
+    _mouse(app, vp, "press", b)
+    d = b - a
+    for k in range(1, 6):
+        _mouse(app, vp, "move", b + d * (0.8 * k))
+    _mouse(app, vp, "release", b + d * 4)
+    part = ui.part_of(g)
+    assert len(part["flanges"]) == 2
+    by = {f["edge"]: f["angle"] for f in part["flanges"]}
+    assert by[0] > 0 and by[2] < 0

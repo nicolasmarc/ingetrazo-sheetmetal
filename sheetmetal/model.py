@@ -820,10 +820,11 @@ def auto_corners(part, corner="miter"):
     return p
 
 
-def fold_set(part, items, picked, angle, length):
+def fold_set(part, items, picked, angle, length, signs=None):
     """Fold several chosen edges at once: ``items`` = ``[(pid, edge)]``, the one dragged
     ``picked`` = ``(pid, edge, sign)``. Base edges fold the same way; flange edges fold to
-    the same side of the box (inward or outward) as the one dragged."""
+    the same side of the box (inward or outward) as the one dragged, unless ``signs``
+    gives each edge its own side."""
     cen, pans = _centre(part)
     pid0, e0, sign0 = picked
     inward0 = None
@@ -831,10 +832,12 @@ def fold_set(part, items, picked, angle, length):
         pan = pans[pid0]
         inward0 = float((pan.N * sign0) @ (cen - pan.O)) > 0
     p = part
-    for pid, e in items:
+    for k, (pid, e) in enumerate(items):
         if e not in free_edges(p, pid):
             continue
-        if pid == 0 or inward0 is None:
+        if signs is not None:                     # each edge to the side its arrow showed
+            s = 1.0 if signs[k] >= 0 else -1.0
+        elif pid == 0 or inward0 is None:
             s = sign0
         else:
             pan = pans[pid]

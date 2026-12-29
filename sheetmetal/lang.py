@@ -467,6 +467,8 @@ FR = {
     'a flange stands on an edge the plane cuts slantwise': 'un bord est sur un côté que le plan coupe en biais',
     'it has a hinge': 'elle a une charnière',
     'Made final as a sheet from faces, because {why}.': 'Figée en tôle de faces, car {why}.',
+    'Show the planes in the view': 'Montrer les plans dans la vue',
+    'Untick to hide the dashed plane of the selection and the planes of the live symmetries; they come back while the symmetry or cut tool is armed.': "Décocher pour masquer le plan pointillé de la sélection et les plans des symétries en direct ; ils réapparaissent quand l'outil symétrie ou coupe est armé.",
 }
 
 ES = {
@@ -893,6 +895,8 @@ ES = {
     'a flange stands on an edge the plane cuts slantwise': 'una pestaña está en un lado que el plano corta en diagonal',
     'it has a hinge': 'tiene una bisagra',
     'Made final as a sheet from faces, because {why}.': 'Fijada como chapa de caras, porque {why}.',
+    'Show the planes in the view': 'Mostrar los planos en la vista',
+    'Untick to hide the dashed plane of the selection and the planes of the live symmetries; they come back while the symmetry or cut tool is armed.': 'Desmarcar para ocultar el plano discontinuo de la selección y los planos de las simetrías en vivo; vuelven a aparecer cuando la herramienta de simetría o corte está activa.',
 }
 
 TABLES = {"fr": FR, "es": ES}

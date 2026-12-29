@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.26
+
+- FR : case « Montrer les plans dans la vue » (Symétrie, coupe, soudure) : décochée, le plan pointillé de la sélection et les plans des symétries en direct sont masqués ; ils reviennent quand l'outil symétrie ou coupe est armé.
+- FR : Ctrl + clic sur les flèches bleues retient le côté choisi : chaque bord se plie du côté de sa flèche quand on tire. Ctrl + clic sur l'autre flèche d'un bord déjà choisi change son côté ; sur la même flèche, l'enlève. Seule la flèche choisie est entourée.
+- EN: "Show the planes in the view" box (Symmetry, cut, weld): unticked, the dashed plane of the selection and the live symmetry planes are hidden; they come back while the symmetry or cut tool is armed.
+- EN: Ctrl + click on blue arrows keeps the side picked: each edge folds to its own arrow's side when dragged. Ctrl + click the other arrow of a picked edge switches its side; the same arrow drops it. Only the picked arrow is circled.
+
 ## 0.3.25
 
 - FR : « Figer la symétrie » sur une tôle pliée donne une tôle pliée : les deux moitiés deviennent un seul arbre de bords (la plaque complétée par son miroir, les bords coupés par le plan prolongés sur toute la longueur, les autres et leur sous-arbre recopiés en miroir), avec perçages, ouïes, emboutis, coins, encoches, nervures et languettes ; elle se retravaille avec ses poignées. Les goussets liés deviennent deux goussets réels. Si le plan n'est pas perpendiculaire à la plaque, ou coupe un bord en biais, ou s'il y a une charnière, elle est figée en tôle de faces et le message dit pourquoi.

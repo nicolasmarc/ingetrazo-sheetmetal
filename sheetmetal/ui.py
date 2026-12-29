@@ -728,7 +728,8 @@ class Tool:
             return p, (value if all(pid == 0 for pid, _e in h["set"]) else L), why
         if h["kind"] == "fold" and h.get("set"):
             L, why = rules.clamp_length(part, value)
-            return M.fold_set(part, h["set"], (h["pid"], h["edge"], h["sign"]), math.pi / 2, L), L, why
+            return M.fold_set(part, h["set"], (h["pid"], h["edge"], h["sign"]), math.pi / 2, L,
+                              signs=h.get("signs")), L, why
         if h["kind"] == "pull":
             if h["pid"] == 0:
                 p = part
@@ -822,12 +823,13 @@ class Tool:
                 self.picked = []; self.vp.update()
             return False
         if h["kind"] in ("fold", "pull") and (ev.modifiers() & Qt.ControlModifier):
+            # a fold arrow is picked with its side: Ctrl + click the other arrow of the same
+            # edge to fold that edge the other way, the same arrow again to drop it
             key = (h["kind"], h["pid"], h["edge"])
-            keys = [(x["kind"], x["pid"], x["edge"]) for x in self.picked]
-            self.picked = [x for x in self.picked if x["kind"] == h["kind"]]
-            if key in keys:
-                self.picked = [x for x in self.picked if (x["kind"], x["pid"], x["edge"]) != key]
-            else:
+            same = [x for x in self.picked if (x["kind"], x["pid"], x["edge"]) == key]
+            self.picked = [x for x in self.picked if x["kind"] == h["kind"]
+                           and (x["kind"], x["pid"], x["edge"]) != key]
+            if not same or (h["kind"] == "fold" and same[0].get("sign") != h.get("sign")):
                 self.picked.append(h)
             self.vp.update()
             return True
@@ -869,6 +871,8 @@ class Tool:
                 dr["h"] = dict(h, all=bool(ev.modifiers() & Qt.ShiftModifier))
                 if in_set and len(chosen) > 1:
                     dr["h"]["set"] = [(x["pid"], x["edge"]) for x in chosen]
+                    if h["kind"] == "fold":                  # each edge folds the side it was picked
+                        dr["h"]["signs"] = [x.get("sign", 1) for x in chosen]
         self.message = None
         return True
 
@@ -1222,12 +1226,14 @@ class Tool:
                     xy, fr = self.px([q0, q1])
                     if fr[0] and fr[1]:
                         p.drawLine(QPointF(*xy[0]), QPointF(*xy[1]))
-        picks = {(x["kind"], x["pid"], x["edge"]) for x in self.picked}
+        picks = {(x["kind"], x["pid"], x["edge"], x.get("sign") if x["kind"] == "fold" else None)
+                 for x in self.picked}
         for h in self.handles(g):
             a, b, front = self._screen(h)
             if not front:
                 continue
-            if picks and (h.get("kind"), h.get("pid"), h.get("edge")) in picks:
+            hk = (h.get("kind"), h.get("pid"), h.get("edge"), h.get("sign") if h.get("kind") == "fold" else None)
+            if picks and hk in picks:
                 q = b if b is not None else a
                 p.setPen(QPen(QColor("#ffffff"), 5)); p.setBrush(Qt.NoBrush)
                 p.drawEllipse(QPointF(float(q[0]), float(q[1])), 11, 11)
@@ -1304,6 +1310,12 @@ class Tool:
         if self.vp is None:
             return
         p.setRenderHint(p.RenderHint.Antialiasing)
+        try:
+            hidden = not self.panel.sy_show.isChecked()
+        except Exception:                                    # noqa: BLE001
+            hidden = False
+        if hidden and self.mode not in ("mirror", "cut"):
+            return
 
         def quad(pts, fill, pen):
             xy, fr = self.px(pts)
@@ -2024,6 +2036,13 @@ def make_panel(app):
             self.sy_other.setToolTip(T("Live symmetry keeps the larger side of the plane and mirrors it; "
                                        "tick to keep the other one."))
             f.addRow(self.sy_other)
+            self.sy_show = QCheckBox(T("Show the planes in the view"))
+            self.sy_show.setChecked(True)
+            self.sy_show.setToolTip(T("Untick to hide the dashed plane of the selection and the planes "
+                                      "of the live symmetries; they come back while the symmetry or "
+                                      "cut tool is armed."))
+            self.sy_show.toggled.connect(lambda *_a: self.app.viewport.update())
+            f.addRow(self.sy_show)
             row0 = QHBoxLayout()
             self.btn_mirror_sel = QPushButton(icon("mirror"), T("Symmetry at the selection's middle"))
             self.btn_mirror_sel.setToolTip(T("Like SubD: the plane across the chosen axis through the middle of "
