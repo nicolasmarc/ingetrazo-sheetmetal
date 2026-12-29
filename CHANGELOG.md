@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.27
+
+- FR : symétrie en un bouton. Tôle sélectionnée : « Symétrie » pose aussitôt le plan en son milieu (axe choisi, ou face / 3 points). Le même bouton devient « Terminer la symétrie » : les deux moitiés sont gardées, la tôle pliée reste modifiable avec ses poignées. Rien de sélectionné : on clique la tôle là où va le plan. Même logique pour « Couper par un plan ».
+- FR : les boutons « … au milieu de la sélection » disparaissent ; « Terminer : garder les deux moitiés / une moitié », « Revenir à la tôle pliée », « Souder » et « Ouvrir ou fermer une arête » ne s'affichent que s'ils servent sur la sélection.
+- EN: symmetry in one button. Sheet selected: "Symmetry" puts the plane through its middle at once (chosen axis, or face / 3 points). The same button becomes "End the symmetry": both halves are kept, the folded sheet stays editable with its handles. Nothing selected: click the sheet where the plane goes. Same for "Cut by a plane".
+- EN: the "… at the selection's middle" buttons are gone; "End: keep both halves / one half", "Back to the folded sheet", "Weld" and "Open or close an edge" show only when they apply to the selection.
+
 ## 0.3.26
 
 - FR : case « Montrer les plans dans la vue » (Symétrie, coupe, soudure) : décochée, le plan pointillé de la sélection et les plans des symétries en direct sont masqués ; ils reviennent quand l'outil symétrie ou coupe est armé.

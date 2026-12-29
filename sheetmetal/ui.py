@@ -2043,23 +2043,17 @@ def make_panel(app):
                                       "cut tool is armed."))
             self.sy_show.toggled.connect(lambda *_a: self.app.viewport.update())
             f.addRow(self.sy_show)
-            row0 = QHBoxLayout()
-            self.btn_mirror_sel = QPushButton(icon("mirror"), T("Symmetry at the selection's middle"))
-            self.btn_mirror_sel.setToolTip(T("Like SubD: the plane across the chosen axis through the middle of "
-                                             "the selected sheets (shown dashed), at once."))
-            self.btn_cut_sel = QPushButton(icon("cut"), T("Cut at the selection's middle"))
-            row0.addWidget(self.btn_mirror_sel); row0.addWidget(self.btn_cut_sel); f.addRow(row0)
-            self.btn_mirror_sel.clicked.connect(lambda *_a: self.mirror_selection())
-            self.btn_cut_sel.clicked.connect(lambda *_a: self.cut_selection())
-            self.btn_mirror = QPushButton(icon("mirror"), T("Live symmetry: click the sheet"))
-            self.btn_mirror.setToolTip(T("A sheet made from faces becomes symmetric about the plane: one half "
-                                         "is kept, the other is its mirror image, welded along the plane. "
-                                         "Holes and settings on one half show on both."))
+            self.btn_mirror = QPushButton(icon("mirror"), T("Symmetry"))
+            self.btn_mirror.setToolTip(T("Sheet selected: the plane goes at once through its middle, across "
+                                         "the chosen axis (or the picked face / 3 points); one half is "
+                                         "kept, the other follows as its mirror image. Nothing selected: "
+                                         "click the sheet where the plane goes. On a sheet already "
+                                         "symmetric: ends the symmetry, both halves kept for good."))
             f.addRow(self.btn_mirror)
             row = QHBoxLayout()
-            self.btn_bake = QPushButton(T("Make the symmetry final"))
+            self.btn_bake = QPushButton(T("End: keep both halves"))
             self.btn_bake.setToolTip(T("One sheet, both halves for good: the plane is gone."))
-            self.btn_unmirror = QPushButton(T("Remove the symmetry"))
+            self.btn_unmirror = QPushButton(T("End: keep one half"))
             self.btn_unmirror.setToolTip(T("Keeps only the half that was modelled."))
             row.addWidget(self.btn_bake); row.addWidget(self.btn_unmirror); f.addRow(row)
             self.btn_refold = QPushButton(T("Back to the folded sheet"))
@@ -2067,15 +2061,16 @@ def make_panel(app):
                                          "folded sheet it was (what was done since is lost)."))
             self.btn_refold.clicked.connect(lambda *_a: self.back_to_folded())
             f.addRow(self.btn_refold)
-            self.btn_cut = QPushButton(icon("cut"), T("Cut by a plane: click the sheet"))
-            self.btn_cut.setToolTip(T("Splits a sheet made from faces in two parts along the plane."))
+            self.btn_cut = QPushButton(icon("cut"), T("Cut by a plane"))
+            self.btn_cut.setToolTip(T("Splits the sheet in two parts along the plane: through the middle "
+                                      "of the selection at once, or where you click when nothing is selected."))
             f.addRow(self.btn_cut)
             self.btn_weld = QPushButton(icon("weld"), T("Weld the selected sheets"))
             self.btn_weld.setToolTip(T("Sheets made from faces whose borders meet become one sheet "
                                        "(one flat pattern, if it lies flat without overlapping)."))
             f.addRow(self.btn_weld)
-            self.btn_mirror.clicked.connect(lambda *_a: self.arm("mirror"))
-            self.btn_cut.clicked.connect(lambda *_a: self.arm("cut"))
+            self.btn_mirror.clicked.connect(lambda *_a: self.symmetry_button())
+            self.btn_cut.clicked.connect(lambda *_a: self.cut_button())
             self.btn_bake.clicked.connect(lambda *_a: self.bake_mirror())
             self.btn_unmirror.clicked.connect(lambda *_a: self.remove_mirror())
             self.btn_seam = QPushButton(icon("seam"), T("Open or close an edge in the flat pattern"))
@@ -3781,6 +3776,41 @@ def make_panel(app):
             self.refresh()
             return done
 
+        def symmetry_button(self):
+            """One button: ends the symmetry of a symmetric selection (both halves kept, still
+            editable), puts the plane through the middle of the selection, or, nothing
+            selected, arms the click."""
+            sel = self._selected_surfaces()
+            if self.tool.mode in ("mirror", "cut"):
+                self.tool.mode = None; self.tool.ghost = None
+            if sel and any(part_of(g).get("mirror") for g in sel):
+                return self.bake_mirror()
+            if sel:
+                return self.mirror_selection()
+            self.arm("mirror")
+            return 0
+
+        def cut_button(self):
+            if self.tool.mode in ("mirror", "cut"):
+                self.tool.mode = None; self.tool.ghost = None
+            if self._selected_surfaces():
+                return self.cut_selection()
+            self.arm("cut")
+            return 0
+
+        def _sync_symmetry_buttons(self):
+            """Only the buttons that do something on the selection are shown."""
+            try:
+                sel = self._selected_surfaces()
+            except Exception:                                # noqa: BLE001
+                return
+            mirrored = any(part_of(g).get("mirror") for g in sel)
+            self.btn_mirror.setText(T("End the symmetry") if mirrored else T("Symmetry"))
+            self.btn_bake.setVisible(mirrored); self.btn_unmirror.setVisible(mirrored)
+            self.btn_refold.setVisible(any(part_of(g).get("from_folded") for g in sel))
+            self.btn_weld.setVisible(len(sel) >= 2)
+            self.btn_seam.setVisible(not sel or any(part_of(g).get("kind") == "surface" for g in sel))
+
         def cut_selection(self):
             """Each selected sheet cut in two by the plane through the selection's middle."""
             got = self.auto_plane()
@@ -4310,6 +4340,8 @@ def make_panel(app):
             self.refresh()
 
         def refresh(self, *_a):
+            if hasattr(self, "btn_mirror"):
+                self._sync_symmetry_buttons()
             many = self.tool.groups()
             if len(many) > 1:
                 lines = [T("{n} sheet parts selected: Unfold, Refold and the DXF act on all of them.",
@@ -4428,8 +4460,8 @@ TOOLBAR = (
     ("corner", "Corner: chamfer or round", "corner", "cuts", "corner"),
     ("notch", "Notch in an edge", "notch", "cuts", "notch"),
     ("lance", "Lanced tab", "lance", "cuts", "lance"),
-    ("mirror", "Live symmetry plane", "mirror", "symmetry", "mirror"),
-    ("cut", "Cut by a plane", "cut", "symmetry", "cut"),
+    ("mirror", "Symmetry", "symmetry_button", "symmetry", "mirror"),
+    ("cut", "Cut by a plane", "cut_button", "symmetry", "cut"),
     ("weld", "Weld the selected sheets", "weld_selected", "symmetry", None),
     ("seam", "Open or close an edge in the flat pattern", "seam", "symmetry", "seam"),
     ("gusset", "Welded gussets", "gusset", "reinf", "gusset"),
@@ -4466,7 +4498,9 @@ def make_toolbar(app, panel):
         def run(_checked=False, what=what, section=section, mode=mode, act=act):
             if section:
                 panel.focus_section(section)
-            if mode is not None:
+            if mode in ("mirror", "cut") and panel.tool.mode != mode:
+                getattr(panel, what)()                       # selection: at once; else armed
+            elif mode is not None:
                 if panel.tool.mode == mode or (mode == "hinge" and panel.tool.mode == "hinge1"):
                     panel.tool.mode = None; panel.tool.ghost = None
                     panel.refresh(); app.viewport.update()

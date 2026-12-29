@@ -1338,3 +1338,32 @@ def test_picked_fold_arrows_keep_their_own_side(win):
     assert len(part["flanges"]) == 2
     by = {f["edge"]: f["angle"] for f in part["flanges"]}
     assert by[0] > 0 and by[2] < 0
+
+
+def test_one_symmetry_button_starts_and_ends(win):
+    """Selected sheet: one click puts the plane at its middle; the same button again ends
+    it with both halves kept, still a folded sheet with handles; only useful buttons show."""
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    panel.sy_axis.setCurrentIndex(0); panel.sy_other.setChecked(False)
+    panel.refresh()
+    assert panel.btn_bake.isHidden() and panel.btn_weld.isHidden()
+    assert panel.symmetry_button() == 1 and tool.mode is None
+    assert ui.part_of(pg).get("mirror")
+    panel.refresh()
+    assert not panel.btn_bake.isHidden() and panel.btn_mirror.text() == ui.T("End the symmetry")
+    assert panel.symmetry_button() >= 1
+    part = ui.part_of(pg)
+    assert part["kind"] == "folded" and not part.get("mirror")
+    vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    assert tool.handles()
+    panel.refresh()
+    assert panel.btn_mirror.text() == ui.T("Symmetry")
+    vp.scene.selection.clear(); panel.refresh()
+    panel.symmetry_button()
+    assert tool.mode == "mirror"                             # nothing selected: click the sheet
+    panel.symmetry_button()
+    tool.mode = None
