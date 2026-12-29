@@ -23,6 +23,7 @@ import math
 import numpy as np
 
 from . import convert as CV
+from . import foldmirror as FMI
 from . import cuts as CU
 from . import loft as LO
 from . import symmetry as SY
@@ -3791,13 +3792,34 @@ def make_panel(app):
                 if part.get("kind") == "surface" and part.get("mirror"):
                     self.tool.commit(g, SY.bake(part)); done += 1
                 elif part.get("kind") == "folded" and part.get("mirror"):
-                    b = SY.bake(CV.mirror_view(part)); b["from_folded"] = self._folded_half(g)
-                    self.tool.commit(g, b); done += 1
                     uid = getattr(g, "uid", None)
-                    for x in list(self.app.viewport.scene.groups):      # its gussets, made final too
-                        q = part_of(x) if is_sheet(x) and x is not g else None
-                        if q and q.get("of_group") == uid and q.get("mirror"):
-                            self.tool.commit(x, SY.bake(CV.mirror_view(q))); done += 1
+                    gussets = [x for x in list(self.app.viewport.scene.groups)
+                               if x is not g and is_sheet(x) and part_of(x).get("of_group") == uid
+                               and part_of(x).get("mirror")]
+                    try:
+                        b = FMI.bake(part)                    # still a folded sheet, both halves real
+                        self.tool.commit(g, self.tool.finish(b)); done += 1
+                        for x in gussets:
+                            q = part_of(x); pl = q["mirror"]
+                            q2 = copy.deepcopy(q); q2.pop("mirror", None)
+                            try:
+                                other = FMI.mirror_gusset(q, pl)
+                                self._add_part_with(x, q2, other, (x.name or T("Gusset")) + " ′")
+                            except ValueError:
+                                self.tool.commit(x, q2)
+                        self._say(T("Symmetry made final: one folded sheet, both halves real, "
+                                    "still edited with its handles."))
+                    except ValueError as ex:
+                        why = {"plane_not_square": T("the plane does not stand square to the base plate"),
+                               "plate_cut_twice": T("the plane cuts the base plate in several places"),
+                               "flange_slant": T("the plane crosses a flange slantwise"),
+                               "flange_on_cut_edge": T("a flange stands on an edge the plane cuts slantwise"),
+                               "hinges": T("it has a hinge")}.get(str(ex), str(ex))
+                        b = SY.bake(CV.mirror_view(part)); b["from_folded"] = self._folded_half(g)
+                        self.tool.commit(g, b); done += 1
+                        for x in gussets:
+                            self.tool.commit(x, SY.bake(CV.mirror_view(part_of(x)))); done += 1
+                        self._say(T("Made final as a sheet from faces, because {why}.", why=why))
             if not done:
                 self._say(T("Select a sheet with a live symmetry first."))
             self.refresh()

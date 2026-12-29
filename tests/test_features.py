@@ -503,3 +503,28 @@ def test_folded_sheet_as_faces_keeps_its_flat_pattern():
     V, F = MF.solid(m)
     assert len(F) > 0
     assert CV.lost_features(p) == []
+
+
+def test_folded_symmetry_made_final_stays_folded():
+    """The half and its mirror image as one flange tree: the same flat pattern as the
+    live view, no problem, and the plate's features copied across."""
+    import os, sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from bracket_box import bracket
+    from sheetmetal import foldmirror as FMI, symmetry as SY, convert as CV, meshflat as MF
+    p = M.rectangle(0.3, 0.2, t=0.002, r=0.002)
+    for e in range(4):
+        p, _ = M.add_flange(p, 0, e, math.pi / 2, 0.05)
+    p = FT.add_holes(p, 0, [{"c": [0.22, 0.1], "d": 0.02}, {"c": [0.2, 0.05], "w": 0.04, "h": 0.008, "a": 0.3}])
+    for half, pl in ((p, SY.plane((0.15, 0, 0), (1, 0, 0))), (p, SY.plane((0.1, 0, 0), (-1, 0, 0))),
+                     (bracket(1.0), SY.plane((0.18, 0, 0), (-1, 0, 0))), (bracket(1.0), SY.plane((0.18, 0, 0), (1, 0, 0)))):
+        q = dict(half); q["mirror"] = pl
+        b = FMI.bake(q)
+        assert b["kind"] == "folded" and "mirror" not in b
+        assert M.checks(b) == []
+        rv = MF.report(CV.mirror_view(q))
+        assert M.flat_report(b)["area"] == pytest.approx(rv["area"], rel=1e-6)
+    b = FMI.bake(dict(p, mirror=SY.plane((0.15, 0, 0), (1, 0, 0))))
+    assert len(b["holes"]) == 4 and len(b["flanges"]) == 4
+    with pytest.raises(ValueError):
+        FMI.bake(dict(p, mirror=SY.plane((0.15, 0, 0), (0.6, 0, 0.8))))

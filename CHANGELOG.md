@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.25
+
+- FR : « Figer la symétrie » sur une tôle pliée donne une tôle pliée : les deux moitiés deviennent un seul arbre de bords (la plaque complétée par son miroir, les bords coupés par le plan prolongés sur toute la longueur, les autres et leur sous-arbre recopiés en miroir), avec perçages, ouïes, emboutis, coins, encoches, nervures et languettes ; elle se retravaille avec ses poignées. Les goussets liés deviennent deux goussets réels. Si le plan n'est pas perpendiculaire à la plaque, ou coupe un bord en biais, ou s'il y a une charnière, elle est figée en tôle de faces et le message dit pourquoi.
+- FR : correction d'un défaut ancien du découpage des faces percées : avec plusieurs trous, un pont pouvait s'accrocher au mauvais exemplaire d'un point déjà relié et remplir un trou (surface et développé faux).
+- EN: "Make the symmetry final" on a folded sheet gives a folded sheet: both halves become one flange tree (the plate completed by its mirror image, the flanges the plane cuts running the whole edge, the others and their sub-trees copied mirrored), with holes, louvres, embosses, corners, notches, ribs and lanced tabs; it is edited again with its handles. Linked gussets become two real gussets. If the plane is not square to the plate, cuts a flange slantwise, or there is a hinge, it is made final as a sheet from faces and the message says why.
+- EN: fix of an old fault in triangulating holed faces: with several holes, a bridge could join the wrong copy of an already joined point and fill a hole (wrong surface and flat pattern).
+
 ## 0.3.24
 
 - FR : le choix d'épaisseur des tôles de faces (au milieu, côté flèche, à l'opposé, fibre neutre) et « Inverser la flèche » sont dans la section Nouvelle tôle, juste sous « Faire une tôle des faces sélectionnées » : on règle avant de convertir, et le même réglage change la tôle de faces sélectionnée.

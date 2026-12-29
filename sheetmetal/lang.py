@@ -460,6 +460,13 @@ FR = {
     '{n} rounded bends kept from the folded sheet': '{n} plis arrondis gardés de la tôle pliée',
     'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': "La tôle pliée reste une tôle pliée : ses poignées modifient la moitié, l'autre moitié suit.",
     'Thickness of the faces': 'Épaisseur des faces',
+    'Symmetry made final: one folded sheet, both halves real, still edited with its handles.': 'Symétrie figée : une seule tôle pliée, les deux moitiés réelles, toujours modifiable avec ses poignées.',
+    'the plane does not stand square to the base plate': "le plan n'est pas perpendiculaire à la plaque de base",
+    'the plane cuts the base plate in several places': 'le plan coupe la plaque de base en plusieurs endroits',
+    'the plane crosses a flange slantwise': 'le plan traverse un bord en biais',
+    'a flange stands on an edge the plane cuts slantwise': 'un bord est sur un côté que le plan coupe en biais',
+    'it has a hinge': 'elle a une charnière',
+    'Made final as a sheet from faces, because {why}.': 'Figée en tôle de faces, car {why}.',
 }
 
 ES = {
@@ -879,6 +886,13 @@ ES = {
     '{n} rounded bends kept from the folded sheet': '{n} pliegues redondeados conservados de la chapa plegada',
     'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': 'La chapa plegada sigue siendo plegada: sus tiradores modifican la mitad, la otra mitad sigue.',
     'Thickness of the faces': 'Espesor de las caras',
+    'Symmetry made final: one folded sheet, both halves real, still edited with its handles.': 'Simetría fijada: una sola chapa plegada, las dos mitades reales, aún editable con sus tiradores.',
+    'the plane does not stand square to the base plate': 'el plano no es perpendicular a la placa base',
+    'the plane cuts the base plate in several places': 'el plano corta la placa base en varios sitios',
+    'the plane crosses a flange slantwise': 'el plano cruza una pestaña en diagonal',
+    'a flange stands on an edge the plane cuts slantwise': 'una pestaña está en un lado que el plano corta en diagonal',
+    'it has a hinge': 'tiene una bisagra',
+    'Made final as a sheet from faces, because {why}.': 'Fijada como chapa de caras, porque {why}.',
 }
 
 TABLES = {"fr": FR, "es": ES}

@@ -1280,3 +1280,29 @@ def test_live_symmetry_mirrors_gussets_and_formed_features(win):
     assert len(d["form"]) == 2
     RV, RF = ui.CV.feature_solids(q)
     assert len(RF) > 0 and ui.SY.signed(RV, pl).min() < 0 < ui.SY.signed(RV, pl).max()
+
+
+def test_making_a_folded_symmetry_final_keeps_handles_and_gussets(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    p2, fid = ui.M.add_flange(ui.part_of(pg), 0, 0, math.pi / 2, 0.05)
+    tool.commit(pg, p2); vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    panel.sy_axis.setCurrentIndex(0); panel.sy_other.setChecked(False)
+    panel.mirror_selection()
+    pl = ui.part_of(pg)["mirror"]
+    A, B = ui.FT.bend_span(ui.part_of(pg), fid); e = (B - A) / np.linalg.norm(B - A)
+    z = [z for z in (0.05, 0.25) if float(ui.SY.signed(A + e * z, pl)) > 0][0]
+    panel.gn.setValue(1); panel.gleg.set_metres(0.0)
+    panel.add_gussets(pg, ui.part_of(pg), fid, at=[z])
+    vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    assert panel.bake_mirror() >= 1
+    part = ui.part_of(pg)
+    assert part["kind"] == "folded" and not part.get("mirror")
+    vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    assert tool.handles()
+    gus = [x for x in vp.scene.groups if ui.is_sheet(x) and ui.part_of(x).get("role") == "gusset"]
+    assert len(gus) == 2 and not any(ui.part_of(x).get("mirror") for x in gus)
+    o = [np.asarray(ui.part_of(x)["base"]["origin"], float) for x in gus]
+    assert float(ui.SY.signed(o[0], pl)) == pytest.approx(-float(ui.SY.signed(o[1], pl)), abs=1e-9)

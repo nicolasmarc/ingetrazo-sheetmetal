@@ -153,6 +153,17 @@ def triangulate(outer, holes=()):
             mid = (M + P) / 2
             if not inside(mid, outer) or any(inside(mid, [pts[i] for i in h2]) for h2 in hs):
                 continue
+            # a point met twice on the ring (where an earlier hole was joined): the bridge
+            # must leave it inside that copy's corner, or the joined loop would cross itself
+            Pp = PA0[ring[pos - 1]]; Pn = PA0[ring[(pos + 1) % len(ring)]]
+            u = Pn - P; v = Pp - P; w = M - P
+            cr = lambda a, b: a[0] * b[1] - a[1] * b[0]                    # noqa: E731
+            if cr(u, v) >= 0:                                              # convex corner
+                inside_wedge = cr(u, w) >= -1e-18 and cr(w, v) >= -1e-18
+            else:                                                          # reflex corner
+                inside_wedge = not (cr(v, w) > 1e-18 and cr(w, u) > 1e-18)
+            if not inside_wedge:
+                continue
             best = pos
             break
         if best is None:
