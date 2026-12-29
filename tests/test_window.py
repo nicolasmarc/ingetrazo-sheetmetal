@@ -1205,3 +1205,40 @@ def test_symmetry_and_cut_on_a_folded_sheet(win):
     vp.scene.selection.clear(); vp.scene.selection.add(sheets[0])
     assert panel.back_to_folded() == 1
     assert ui.part_of(sheets[0])["kind"] == "folded"
+
+
+def test_live_symmetry_on_a_folded_sheet_keeps_its_handles(win):
+    """A folded sheet with a live plane stays folded: its handles still pull and fold the
+    half, and the mirror image follows."""
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    p2, _fid = ui.M.add_flange(ui.part_of(pg), 0, 0, math.pi / 2, 0.05)
+    tool.commit(pg, p2); vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    w._on_standard_view("iso"); w._on_zoom_extents(); _pump(app, 0.2)
+    panel.sy_axis.setCurrentIndex(0)
+    assert panel.mirror_selection() == 1
+    part = ui.part_of(pg)
+    assert part["kind"] == "folded" and part.get("mirror")
+    hs = tool.handles()
+    assert hs, "the handles stay"
+    pl = part["mirror"]
+    assert all(float(ui.SY.signed(np.asarray(h["o"], float), pl)) > -1e-6 for h in hs)
+    r0 = panel.report_of(part)
+    # pull the flange's free edge 20 mm longer: the welded flat grows on both halves
+    pull = [h for h in hs if h["kind"] == "pull" and h["pid"] != 0]
+    assert pull
+    h = pull[0]
+    _drag(app, tool, vp, h, np.asarray(h["o"], float) + np.asarray(h["dir"], float) * 0.02)
+    part2 = ui.part_of(pg)
+    assert part2.get("mirror") and part2["kind"] == "folded"
+    r1 = panel.report_of(part2)
+    dl = part2["flanges"][0]["length"] - part["flanges"][0]["length"]
+    assert abs(dl) > 1e-3, (part["flanges"], part2["flanges"])
+    assert sorted(r1["size"])[0] - sorted(r0["size"])[0] == pytest.approx(dl, abs=1e-6), (r0["size"], r1["size"], dl)
+    V, F = ui.solid_of(part2)
+    assert len(F) > 0
+    from sheetmetal import dxf
+    assert "BEND" in dxf.dxf_text(part2)
+    assert panel.remove_mirror() == 1 and not ui.part_of(pg).get("mirror")

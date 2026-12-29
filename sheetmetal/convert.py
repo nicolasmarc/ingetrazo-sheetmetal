@@ -60,3 +60,42 @@ def to_surface(part, steps=None):
     q["rolls"] = rolls
     q["from_folded"] = p
     return q
+
+
+# --------------------------------------------------------------------------- live symmetry
+_VIEWS = {}
+
+
+def mirror_view(part):
+    """A folded sheet with a live symmetry plane (``part["mirror"]``, the kept half on its
+    positive side) as what it shows and lays flat: the folded half, still edited with its
+    handles, cut at the plane and welded to its mirror image (a sheet from faces, its
+    bends exact). Kept while the part does not change."""
+    import json
+    from . import symmetry as SY
+    key = json.dumps(part, sort_keys=True, default=str)
+    hit = _VIEWS.get(key)
+    if hit is not None:
+        return hit
+    half = dict(part); pl = half.pop("mirror")
+    flat = bool(half.get("flat")); half["flat"] = False
+    q = to_surface(half)
+    q.pop("from_folded", None)
+    P, tris = SY.clip(np.asarray(q["points"], float), q["tris"], pl, 1.0)
+    if not tris:
+        raise ValueError("mirror_empty")
+    q["points"] = np.asarray(P, float).tolist(); q["tris"] = [list(map(int, t)) for t in tris]
+    q["mirror"] = pl
+    q = SY.open_if_closed(q, SY.mirror_lines(q))
+    q["flat"] = flat
+    if len(_VIEWS) > 8:
+        _VIEWS.clear()
+    _VIEWS[key] = q
+    return q
+
+
+def shown(part):
+    """What a part shows and lays flat: itself, or its live symmetry's view."""
+    if part.get("kind") == "folded" and part.get("mirror"):
+        return mirror_view(part)
+    return part

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.22
+
+- FR : symétrie en direct sur une tôle pliée — elle reste une tôle pliée : ses poignées (tirer, plier, angle, côtés…) modifient la moitié gardée et l'autre moitié suit, comme dans SubD. L'affichage, le développé, le DXF et le rapport sont ceux de la tôle entière (la moitié coupée au plan, soudée à son image). Pendant un glisser, l'aperçu montre la moitié et son image sans les souder (rapide) ; au relâcher, la tôle exacte. Les poignées au-delà du plan sont cachées. « Figer la symétrie » en fait une tôle de faces (« Revenir à la tôle pliée » la rend), « Retirer la symétrie » rend la moitié seule.
+- EN: live symmetry on a folded sheet — it stays a folded sheet: its handles (pull, fold, angle, sides…) edit the kept half and the other half follows, as in SubD. The view, flat pattern, DXF and report are the whole sheet's (the half cut at the plane, welded to its image). While dragging, the preview shows the half and its image unwelded (fast); on release, the exact sheet. Handles beyond the plane are hidden. "Make the symmetry final" makes it a sheet from faces ("Back to the folded sheet" returns it), "Remove the symmetry" leaves the half alone.
+
 ## 0.3.21
 
 - FR : symétrie en direct, coupe et soudage marchent aussi sur une tôle pliée : elle devient une tôle de faces dont les plis restent arrondis et exacts (chaque pli garde sa longueur de pli : le développé est celui de la tôle pliée, au micron près), avec ses lignes de pli, limites, angle et rayon au DXF. « Revenir à la tôle pliée » la rend telle qu'elle était. Les nervures, ouïes, emboutis et charnons, qui ne font pas partie de la surface, sont signalés comme abandonnés.

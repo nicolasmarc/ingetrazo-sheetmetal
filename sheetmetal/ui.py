@@ -238,16 +238,31 @@ def mesh_of(verts, faces, crease_deg=30.0):
     return m
 
 
-def solid_of(part):
+def solid_of(part, quick=False):
+    """The part's solid. A folded half with a live symmetry: the half cut at the plane and
+    welded to its mirror image; ``quick`` (while dragging): the half and its mirror image
+    as they are, not cut nor welded."""
     if part.get("kind") == "loft":
         return LO.solid(part)
     if part.get("kind") == "surface":
         return MF.solid(part)
+    if part.get("mirror"):
+        if quick:
+            half = dict(part); pl = half.pop("mirror")
+            V, F = M.solid(half)
+            V = np.asarray(V, float)
+            R = SY.reflect(V, pl)
+            return np.r_[V, R], [list(f) for f in F] + [[i + len(V) for i in f[::-1]] for f in F]
+        try:
+            return MF.solid(CV.mirror_view(part))
+        except ValueError:
+            half = dict(part); half.pop("mirror")
+            return M.solid(half)
     return M.solid(part)
 
 
-def build_mesh(part):
-    V, F = solid_of(part)
+def build_mesh(part, quick=False):
+    V, F = solid_of(part, quick)
     return mesh_of(V, F)
 
 
@@ -326,6 +341,8 @@ def transform_part(part, R, t):
     P = lambda q: (R @ np.asarray(q, float) + t).tolist()          # noqa: E731
     D = lambda q: (R @ np.asarray(q, float)).tolist()              # noqa: E731
     kind = p.get("kind")
+    if p.get("mirror") and kind != "surface":
+        p["mirror"] = {"o": P(p["mirror"]["o"]), "n": D(p["mirror"]["n"])}
     if kind == "folded":
         b = p["base"]
         b["origin"] = P(b["origin"]); b["u"] = D(b["u"]); b["v"] = D(b["v"])
@@ -581,6 +598,9 @@ class Tool:
                         "centre": self.world(g, centre), "axis": self.world_dir(g, bd["e3"]),
                         "d": self.world_dir(g, bd["d3"]), "n": self.world_dir(g, bd["n3"]),
                         "s": bd["s"], "color": "#e88c14"})
+        if part.get("mirror"):                           # what lies beyond the plane is not shown
+            pl = part["mirror"]
+            out = [h for h in out if float(SY.signed(np.asarray(h["o"], float), pl)) > -1e-6]
         return out
 
     def _screen(self, h):
@@ -891,7 +911,7 @@ class Tool:
                 why = ("collision", hits[0])
         self.message = why
         try:
-            dr["group"].mesh = build_mesh(p)
+            dr["group"].mesh = build_mesh(p, quick=True)
             self.vp.scene.version += 1
         except Exception:                                    # noqa: BLE001
             pass
@@ -1290,10 +1310,13 @@ class Tool:
             if not is_sheet(g) or getattr(g, "visible", True) is False:
                 continue
             part = g.ext[KEY]
-            if part.get("kind") != "surface" or not part.get("mirror") or part.get("flat"):
+            if part.get("kind") not in ("surface", "folded") or not part.get("mirror") or part.get("flat"):
                 continue
             part = part_of(g)
-            full = MF.full(part)
+            try:
+                full = MF.full(CV.shown(part))
+            except ValueError:
+                continue
             pen = QPen(QColor("#7048e8"), 1.4); pen.setStyle(_Qt.DashLine)
             quad(SY.plane_quad(full["points"], part["mirror"]), QColor(112, 72, 232, 38), pen)
         panel = self.panel
@@ -3236,6 +3259,12 @@ def make_panel(app):
                 return part
             if part.get("kind") != "folded":
                 return None
+            if part.get("mirror"):
+                try:
+                    v = dict(CV.mirror_view(part)); v["from_folded"] = dict(part); v["from_folded"].pop("mirror", None)
+                    return v
+                except ValueError:
+                    return None
             key = (id(g), id(g.ext.get(KEY)), getattr(self.app.viewport.scene, "version", 0))
             cache = getattr(self, "_faces_cache", {})
             if key not in cache:
@@ -3266,6 +3295,24 @@ def make_panel(app):
             self.refresh()
             return done
 
+        def _folded_half(self, g):
+            """The folded sheet of a group without its live plane (None if not folded)."""
+            part = part_of(g)
+            if part is None or part.get("kind") != "folded":
+                return None
+            half = copy.deepcopy(part); half.pop("mirror", None)
+            return half
+
+        def _mirror_folded(self, half, pl, keep):
+            """The folded half with a live symmetry: still a folded sheet, edited with its
+            handles; raises ValueError when the halves would not join."""
+            n = np.asarray(pl["n"], float) * keep
+            q = copy.deepcopy(half); q["mirror"] = SY.plane(pl["o"], n)
+            v = CV.mirror_view(q)
+            if not SY.touches(v):
+                raise ValueError("mirror_apart")
+            return q
+
         def _plan_plane(self, O, D, mode):
             """The symmetry plane or the cut where the pointer is, on a sheet made from faces:
             ``{"group", "new", ("other"), "why", "lines", "text", "dims"}``. With a plane by a
@@ -3285,7 +3332,12 @@ def make_panel(app):
             if best is None:
                 return None
             g, part, P, h = best
-            note = self._lost_note(g)
+            half = self._folded_half(g)
+            note = self._lost_note(g) if (mode == "cut" or half is None) else \
+                T("The folded sheet stays a folded sheet: its handles edit the half, the other half follows.")
+            if half is not None and mode == "mirror":
+                part = CV.to_surface(half)
+                P = np.asarray(part["points"], float)
             how = self.sy_axis.currentData()
             out = {"group": g, "why": None, "text": ""}
             if how in ("face", "3pt"):                       # a plane picked before: fixed, the typed offset moves it
@@ -3340,8 +3392,11 @@ def make_panel(app):
             if (keep > 0 and not ta) or (keep < 0 and not tb):
                 keep = -keep                                 # all on one side: that side is the half
             try:
-                out["new"] = SY.set_mirror(part, pl, keep)
-                out["new"] = SY.open_if_closed(out["new"], SY.mirror_lines(out["new"]))
+                if half is not None:
+                    out["new"] = self._mirror_folded(half, pl, keep)
+                else:
+                    out["new"] = SY.set_mirror(part, pl, keep)
+                    out["new"] = SY.open_if_closed(out["new"], SY.mirror_lines(out["new"]))
             except ValueError as e:
                 out["why"] = T("The kept half does not reach the plane: the two halves would not join.") \
                     if str(e) == "mirror_apart" else T("Nothing left on that side of the plane.")
@@ -3351,7 +3406,8 @@ def make_panel(app):
                 out["text"] = T("Live symmetry: the sheet as modelled and its mirror image")
             else:
                 out["text"] = T("Live symmetry: the half kept is {p} % of the sheet", p=f"{100 * kept / tot:.0f}")
-            if out["new"].get("seams"):
+            shown_ = CV.shown(out["new"])
+            if shown_.get("seams"):
                 out["text"] += "\n" + T("Closed round: the flat pattern opens along the plane on one side.")
             return out
 
@@ -3645,7 +3701,8 @@ def make_panel(app):
             pl, _P = got
             done = 0
             for g in self._selected_surfaces():
-                part = self._as_faces(g)
+                half = self._folded_half(g)
+                part = CV.to_surface(half) if half is not None else self._as_faces(g)
                 full = MF.full(part); Pp = np.asarray(full["points"], float)
                 _a, ta = SY.clip(Pp, full["tris"], pl, 1.0); _b, tb = SY.clip(Pp, full["tris"], pl, -1.0)
                 Aa = SY.area(_a, ta) if ta else 0.0; Ab = SY.area(_b, tb) if tb else 0.0
@@ -3653,11 +3710,15 @@ def make_panel(app):
                 if (keep > 0 and not ta) or (keep < 0 and not tb):
                     keep = -keep
                 try:
-                    q = SY.set_mirror(part, pl, keep)
+                    if half is not None:
+                        q = self._mirror_folded(half, pl, keep)
+                    else:
+                        q = SY.set_mirror(part, pl, keep)
+                        q = SY.open_if_closed(q, SY.mirror_lines(q))
                 except ValueError:
                     self._say(T("The kept half does not reach the plane: the two halves would not join."))
                     continue
-                self.tool.commit(g, SY.open_if_closed(q, SY.mirror_lines(q))); done += 1
+                self.tool.commit(g, q); done += 1
             self.refresh()
             return done
 
@@ -3690,6 +3751,9 @@ def make_panel(app):
                 part = part_of(g)
                 if part.get("kind") == "surface" and part.get("mirror"):
                     self.tool.commit(g, SY.bake(part)); done += 1
+                elif part.get("kind") == "folded" and part.get("mirror"):
+                    b = SY.bake(CV.mirror_view(part)); b["from_folded"] = self._folded_half(g)
+                    self.tool.commit(g, b); done += 1
             if not done:
                 self._say(T("Select a sheet with a live symmetry first."))
             self.refresh()
@@ -3699,7 +3763,7 @@ def make_panel(app):
             done = 0
             for g in self.tool.groups():
                 part = part_of(g)
-                if part.get("kind") == "surface" and part.get("mirror"):
+                if part.get("kind") in ("surface", "folded") and part.get("mirror"):
                     q = dict(part); q.pop("mirror", None)
                     self.tool.commit(g, q); done += 1
             if not done:
@@ -4074,6 +4138,13 @@ def make_panel(app):
             self.refresh()
 
         def report_of(self, part):
+            if part.get("kind") == "folded" and part.get("mirror"):
+                try:
+                    rp = dict(MF.report(CV.mirror_view(part))); rp["bends"] = len(rp["bends"]) + \
+                        len(MF.roll_zones(MF.full(CV.mirror_view(part))))
+                    return rp
+                except ValueError:
+                    pass
             if part.get("kind") == "loft":
                 rp = LO.report(part); rp.setdefault("bends", len(LO.rulings(part)[3]))
                 return rp
@@ -4144,7 +4215,7 @@ def make_panel(app):
                     p_ = part_of(g_)
                     try:
                         rp = (LO.report(p_) if p_.get("kind") == "loft" else
-                              MF.report(p_) if p_.get("kind") == "surface" else M.flat_report(p_))
+                              MF.report(p_) if p_.get("kind") == "surface" else self.report_of(p_))
                         lines.append("· " + T("{name}: {a} × {b}", name=g_.name,
                                               a=fmt_len(rp["size"][0]), b=fmt_len(rp["size"][1])))
                     except Exception:                        # noqa: BLE001
@@ -4194,7 +4265,7 @@ def make_panel(app):
                     if part.get("holes"):
                         lines.append(T("{n} holes or slots", n=len(part["holes"])))
                 else:
-                    rp = M.flat_report(part)
+                    rp = self.report_of(part)
                     kname = {"din6935": "DIN 6935", "handbook": "Machinery's Handbook",
                              "table": T("my table"), "fixed": T("fixed")}.get(part.get("k_mode", "fixed"), "")
                     lines = [T("Folded sheet · {n} bends", n=rp["bends"]),

@@ -459,6 +459,7 @@ FR = {
     'louvres and embosses': 'ouïes et emboutis',
     'ribs': 'nervures',
     '{n} rounded bends kept from the folded sheet': '{n} plis arrondis gardés de la tôle pliée',
+    'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': "La tôle pliée reste une tôle pliée : ses poignées modifient la moitié, l'autre moitié suit.",
 }
 
 ES = {
@@ -877,6 +878,7 @@ ES = {
     'louvres and embosses': 'persianas y embutidos',
     'ribs': 'nervios',
     '{n} rounded bends kept from the folded sheet': '{n} pliegues redondeados conservados de la chapa plegada',
+    'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': 'La chapa plegada sigue siendo plegada: sus tiradores modifican la mitad, la otra mitad sigue.',
 }
 
 TABLES = {"fr": FR, "es": ES}

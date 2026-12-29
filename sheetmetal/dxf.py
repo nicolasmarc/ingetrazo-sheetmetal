@@ -167,6 +167,8 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
     """``{"outline": [polygons], "bend": [segments], "limit": [...], "ruling": [...],
     "text": [(point, height, text, angle_deg)]}`` in metres, 2D."""
     labels = labels or {}
+    from . import convert as CV
+    part = CV.shown(part)                                # a folded half with its live symmetry
     up = labels.get("up", "UP"); down = labels.get("down", "DOWN")
     out = _empty()
     t = float(part["t"])
