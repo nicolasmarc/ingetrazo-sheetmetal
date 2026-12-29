@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.21
+
+- FR : symétrie en direct, coupe et soudage marchent aussi sur une tôle pliée : elle devient une tôle de faces dont les plis restent arrondis et exacts (chaque pli garde sa longueur de pli : le développé est celui de la tôle pliée, au micron près), avec ses lignes de pli, limites, angle et rayon au DXF. « Revenir à la tôle pliée » la rend telle qu'elle était. Les nervures, ouïes, emboutis et charnons, qui ne font pas partie de la surface, sont signalés comme abandonnés.
+- EN: live symmetry, cut and weld also work on a folded sheet: it becomes a sheet from faces whose bends stay round and exact (each bend keeps its bend allowance: the flat pattern is the folded sheet's, to the micron), with its bend lines, limits, angle and radius in the DXF. "Back to the folded sheet" turns it back. Ribs, louvres, embosses and hinge knuckles, not part of the surface, are reported as dropped.
+
 ## 0.3.20
 
 - FR : déplacer une tôle avec l'outil Déplacer (ou Rotation, ou un outil de dessin) ne tire plus un bord : les poignées de la tôle ne s'affichent et ne prennent le clic qu'avec l'outil Sélection.

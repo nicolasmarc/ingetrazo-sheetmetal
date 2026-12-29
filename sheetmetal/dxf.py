@@ -83,6 +83,52 @@ def _empty():
     return {k: [] for k in KEYS}
 
 
+def _roll_lines(part, zones, src, res, P, h, labels, out, per_metre=1000.0):
+    """The rounded bends a folded sheet brought: in the flat pattern, the bend line in the
+    middle of each bend zone, its two limits, and its angle and radius."""
+    uv_of = {}
+    for ti, t3 in enumerate(src):
+        for m, v in enumerate(t3):
+            uv_of.setdefault(v, res["uv"][ti][m])
+    by = MF._edges(src)
+    oriented = MF.orient(P, src)
+    t = float(part["t"])
+    for z in zones:
+        lines = z["lines"]
+        n = len(lines) - 1
+        a0, b0 = (np.asarray(q, float) for q in lines[0]); e = b0 - a0
+        ends = []
+        for which in (z["start"], z["end"]):
+            vs = sorted({v for key in which for v in key}, key=lambda v: float((P[v] - a0) @ e))
+            ends.append((vs[0], vs[-1]) if vs else None)
+        if ends[0] is None or ends[1] is None:
+            continue
+        (s0, s1), (e0, e1) = ends
+        S0, S1, E0, E1 = (np.asarray(uv_of[v], float) for v in (s0, s1, e0, e1))
+        out["limit"] += [(S0, S1), (E0, E1)]
+        a, b = (S0 + E0) / 2, (S1 + E1) / 2
+        out["bend"].append((a, b))
+        # its sign: as a sharp edge would have it, from the faces on either side of its end
+        key = next(iter(z["end"]))
+        ts = by.get(key, [])
+        ang = z["phi"]; is_up = True
+        if len(ts) == 2:
+            i, j = key
+            n0 = MF._normal(P, oriented[ts[0]])
+            c1 = sum(P[x] for x in oriented[ts[1]]) / 3
+            sgn = 1.0 if float((c1 - P[i]) @ n0) > 0 else -1.0
+            ang = sgn * z["phi"]
+            T0 = src[ts[0]]; uv0 = res["uv"][ts[0]]
+            nd = np.cross(P[T0[1]] - P[T0[0]], P[T0[2]] - P[T0[0]])
+            nd = nd / max(np.linalg.norm(nd), 1e-30)
+            area = (uv0[1][0] - uv0[0][0]) * (uv0[2][1] - uv0[0][1]) - (uv0[1][1] - uv0[0][1]) * (uv0[2][0] - uv0[0][0])
+            if area < 0:
+                nd = -nd
+            c1 = sum(P[x] for x in src[ts[1]]) / 3
+            is_up = float((c1 - P[i]) @ nd) > 0
+        _label(a, b, h, bend_text(ang, is_up, labels) + f" R{z['r'] * per_metre:.4g}", out)
+
+
 def _split_holes(out, loops):
     """The largest loop is the outline; any other loop is a hole."""
     loops = [lp for lp in loops if len(lp) >= 3]
@@ -151,9 +197,13 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
                 e = (min(t3[k_], t3[(k_ + 1) % 3]), max(t3[k_], t3[(k_ + 1) % 3]))
                 by_edge.setdefault(e, []).append(ti)
         h = max(t * 2.0, 0.0025)
+        zones = MF.roll_zones(part)
+        in_roll = set().union(*[z["inside"] for z in zones]) if zones else set()
+        if zones:
+            _roll_lines(part, zones, src, res, P, h, labels, out, per_metre)
         for i, j, ang in MF.bends(part, INNER_BEND_DEG):
             ts = by_edge.get((min(i, j), max(i, j)), [])
-            if len(ts) != 2:
+            if len(ts) != 2 or (min(i, j), max(i, j)) in in_roll:
                 continue
             t0, t1 = ts
             T0 = src[t0]; uv0 = res["uv"][t0]

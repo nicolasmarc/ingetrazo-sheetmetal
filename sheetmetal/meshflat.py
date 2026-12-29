@@ -150,6 +150,12 @@ def full(part):
     q = dict(part)
     q.pop("mirror", None)
     q["points"], q["tris"] = hit
+    if part.get("rolls"):
+        n = np.asarray(pl["n"], float); o = np.asarray(pl["o"], float)
+        q["rolls"] = list(part["rolls"]) + [
+            dict(r, lines=[[(np.asarray(a) - 2.0 * float((np.asarray(a) - o) @ n) * n).tolist(),
+                            (np.asarray(b) - 2.0 * float((np.asarray(b) - o) @ n) * n).tolist()]
+                           for a, b in r["lines"]]) for r in part["rolls"]]
     return q
 
 
@@ -176,6 +182,60 @@ def seam_keys(part):
     for key, ts in _edges([tuple(t) for t in part["tris"]]).items():
         if len(ts) == 2 and hit[key[0]] and hit[key[1]] and on((P[key[0]] + P[key[1]]) / 2):
             out.add(key)
+    return out
+
+
+def _on_segments(P, segs, tol):
+    """For each point: the index of the first segment it lies on, or -1."""
+    out = np.full(len(P), -1, int)
+    for k, (a, b) in enumerate(segs):
+        a = np.asarray(a, float); b = np.asarray(b, float); d = b - a; L2 = float(d @ d)
+        if L2 < 1e-30:
+            continue
+        u = np.clip(((P - a) @ d) / L2, 0.0, 1.0)
+        hit = np.linalg.norm(P - (a + np.outer(u, d)), axis=1) < tol
+        out[(out < 0) & hit] = k
+    return out
+
+
+def roll_zones(part):
+    """The rounded bends a folded sheet brought with it (``part["rolls"]``: per bend its
+    ring lines in 3D, first the parent's tangent line, last the flange's; its angle and
+    inner radius) found in the mesh: ``[{"inside": edge keys, "start": keys, "end": keys,
+    "phi", "r", "delta"}]``. ``delta``: what the flat pattern gains across the bend so its
+    length is the bend allowance, not the chords of the drawn arc."""
+    rolls = part.get("rolls") or []
+    if not rolls:
+        return []
+    P = np.asarray(part["points"], float)
+    size = float(np.ptp(P, axis=0).max()) or 1.0
+    tol = 1e-6 * size
+    by = _edges([tuple(t) for t in part["tris"]])
+    t = float(part["t"]); k = float(part.get("k", 0.44))
+    out = []
+    for r in rolls:
+        lines = r["lines"]
+        on = _on_segments(P, lines, tol)
+        n = len(lines) - 1
+        inside, start, end = set(), set(), set()
+        for key, ts in by.items():
+            i, j = key
+            if on[i] < 0 or on[j] < 0:
+                continue
+            if abs(on[i] - on[j]) > 1:
+                continue
+            mid = (P[i] + P[j]) / 2
+            inside.add(key)
+            if on[i] == on[j] == 0 and _on_segments(mid[None], [lines[0]], tol)[0] == 0:
+                start.add(key)
+            if on[i] == on[j] == n and _on_segments(mid[None], [lines[n]], tol)[0] == 0 and len(ts) == 2:
+                end.add(key)
+        phi = float(r["phi"]); rr = float(r["r"])
+        chords = sum(float(np.linalg.norm(np.asarray(lines[j + 1][0]) - np.asarray(lines[j][0]))) for j in range(n))
+        ba = float(r["ba"]) if r.get("ba") is not None else rules.bend_allowance(phi, rr, t, k)
+        delta = ba - chords
+        out.append({"inside": inside, "start": start, "end": end, "phi": phi, "r": rr, "delta": delta,
+                    "lines": lines})
     return out
 
 
@@ -234,10 +294,16 @@ def bend_delta(part, angle):
 
 
 def bend_shifts(part):
-    """``{(i, j): delta}`` for every sharp bend of the part (none for ``neutral``)."""
+    """``{(i, j): delta}`` for every sharp bend of the part and across the end of every
+    rounded one (none for ``neutral``)."""
     if side_of(part) == "neutral":
         return {}
-    return {(min(i, j), max(i, j)): bend_delta(part, a) for i, j, a in bends(part)}
+    part = full(part)
+    out = {(min(i, j), max(i, j)): bend_delta(part, a) for i, j, a in bends(part)}
+    for z in roll_zones(part):
+        for key in z["end"]:
+            out[key] = z["delta"]
+    return out
 
 
 def unfold(P, tris, shifts=None, seams=None):
@@ -381,6 +447,8 @@ def bends(part, bend_deg=BEND_DEG):
     part = full(part)
     P = np.asarray(part["points"], float); tris = [tuple(t) for t in orient(P, part["tris"])]
     seams = seam_keys(part)
+    for z in roll_zones(part):
+        seams = seams | z["inside"]                    # a rounded bend is no sharp edge
     out = []
     for (i, j), ts in _edges(tris).items():
         if len(ts) != 2 or (i, j) in seams:

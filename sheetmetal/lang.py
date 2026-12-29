@@ -450,7 +450,15 @@ FR = {
     "Symmetry at the selection's middle": 'Symétrie au milieu de la sélection',
     "Cut at the selection's middle": 'Couper au milieu de la sélection',
     'Like SubD: the plane across the chosen axis through the middle of the selected sheets (shown dashed), at once.': "Comme SubD : le plan en travers de l'axe choisi, au milieu des tôles sélectionnées (en pointillé), tout de suite.",
-    'Symmetry, cut and weld work on sheets made from faces for now; folded sheets come next.': "La symétrie, la coupe et le soudage marchent pour l'instant sur les tôles de faces ; les tôles pliées viendront ensuite.",
+    'A folded sheet turned into faces by these tools goes back to the folded sheet it was (what was done since is lost).': "Une tôle pliée passée en faces par ces outils redevient la tôle pliée qu'elle était (ce qui a été fait depuis est perdu).",
+    'Back to the folded sheet': 'Revenir à la tôle pliée',
+    'Dropped: {what}.': 'Abandonnés : {what}.',
+    'Select a sheet that came from a folded sheet.': "Sélectionne une tôle issue d'une tôle pliée.",
+    'The folded sheet becomes a sheet from faces (its bends stay exact; Back to the folded sheet undoes it).': "La tôle pliée devient une tôle de faces (ses plis restent exacts ; « Revenir à la tôle pliée » l'annule).",
+    'hinge knuckles': 'charnons de charnière',
+    'louvres and embosses': 'ouïes et emboutis',
+    'ribs': 'nervures',
+    '{n} rounded bends kept from the folded sheet': '{n} plis arrondis gardés de la tôle pliée',
 }
 
 ES = {
@@ -860,7 +868,15 @@ ES = {
     "Symmetry at the selection's middle": 'Simetría en el centro de la selección',
     "Cut at the selection's middle": 'Cortar en el centro de la selección',
     'Like SubD: the plane across the chosen axis through the middle of the selected sheets (shown dashed), at once.': 'Como SubD: el plano transversal al eje elegido, en el centro de las chapas seleccionadas (en discontinuo), al instante.',
-    'Symmetry, cut and weld work on sheets made from faces for now; folded sheets come next.': 'La simetría, el corte y la soldadura funcionan por ahora en chapas de caras; las chapas plegadas vendrán después.',
+    'A folded sheet turned into faces by these tools goes back to the folded sheet it was (what was done since is lost).': 'Una chapa plegada convertida en caras por estas herramientas vuelve a ser la chapa plegada que era (lo hecho desde entonces se pierde).',
+    'Back to the folded sheet': 'Volver a la chapa plegada',
+    'Dropped: {what}.': 'Descartados: {what}.',
+    'Select a sheet that came from a folded sheet.': 'Selecciona una chapa que venga de una chapa plegada.',
+    'The folded sheet becomes a sheet from faces (its bends stay exact; Back to the folded sheet undoes it).': 'La chapa plegada se convierte en chapa de caras (sus pliegues siguen exactos; «Volver a la chapa plegada» lo deshace).',
+    'hinge knuckles': 'nudillos de bisagra',
+    'louvres and embosses': 'persianas y embutidos',
+    'ribs': 'nervios',
+    '{n} rounded bends kept from the folded sheet': '{n} pliegues redondeados conservados de la chapa plegada',
 }
 
 TABLES = {"fr": FR, "es": ES}

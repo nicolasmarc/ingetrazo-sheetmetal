@@ -22,6 +22,7 @@ import math
 
 import numpy as np
 
+from . import convert as CV
 from . import cuts as CU
 from . import loft as LO
 from . import symmetry as SY
@@ -334,6 +335,11 @@ def transform_part(part, R, t):
             p["mirror"] = {"o": P(p["mirror"]["o"]), "n": D(p["mirror"]["n"])}
         if p.get("seams"):
             p["seams"] = [[P(a), P(b)] for a, b in p["seams"]]
+        if p.get("rolls"):
+            for r_ in p["rolls"]:
+                r_["lines"] = [[P(a), P(b)] for a, b in r_["lines"]]
+        if p.get("from_folded"):
+            p["from_folded"] = transform_part(p["from_folded"], R, t)
     elif kind == "loft":
         if "bottom3" not in p:                              # parametric: becomes drawn outlines
             A, _nA, B, _nB = LO.sections(p)
@@ -2005,6 +2011,11 @@ def make_panel(app):
             self.btn_unmirror = QPushButton(T("Remove the symmetry"))
             self.btn_unmirror.setToolTip(T("Keeps only the half that was modelled."))
             row.addWidget(self.btn_bake); row.addWidget(self.btn_unmirror); f.addRow(row)
+            self.btn_refold = QPushButton(T("Back to the folded sheet"))
+            self.btn_refold.setToolTip(T("A folded sheet turned into faces by these tools goes back to the "
+                                         "folded sheet it was (what was done since is lost)."))
+            self.btn_refold.clicked.connect(lambda *_a: self.back_to_folded())
+            f.addRow(self.btn_refold)
             self.btn_cut = QPushButton(icon("cut"), T("Cut by a plane: click the sheet"))
             self.btn_cut.setToolTip(T("Splits a sheet made from faces in two parts along the plane."))
             f.addRow(self.btn_cut)
@@ -3215,6 +3226,46 @@ def make_panel(app):
             out["new"] = new
             return out
 
+        def _as_faces(self, g):
+            """The group's sheet as faces: itself, or the folded sheet turned into faces
+            (kept while the part does not change). None if it cannot be."""
+            part = part_of(g)
+            if part is None or part.get("flat"):
+                return None
+            if part.get("kind") == "surface":
+                return part
+            if part.get("kind") != "folded":
+                return None
+            key = (id(g), id(g.ext.get(KEY)), getattr(self.app.viewport.scene, "version", 0))
+            cache = getattr(self, "_faces_cache", {})
+            if key not in cache:
+                cache = {key: CV.to_surface(part)}
+                self._faces_cache = cache
+            return cache[key]
+
+        def _lost_note(self, g):
+            part = part_of(g)
+            if part is None or part.get("kind") != "folded":
+                return ""
+            lost = CV.lost_features(part)
+            txt = T("The folded sheet becomes a sheet from faces (its bends stay exact; "
+                    "Back to the folded sheet undoes it).")
+            if lost:
+                names = {"ribs": T("ribs"), "forms": T("louvres and embosses"), "hinges": T("hinge knuckles")}
+                txt += " " + T("Dropped: {what}.", what=", ".join(names[x] for x in lost))
+            return txt
+
+        def back_to_folded(self):
+            done = 0
+            for g in self.tool.groups():
+                part = part_of(g)
+                if part.get("kind") == "surface" and part.get("from_folded"):
+                    self.tool.commit(g, copy.deepcopy(part["from_folded"])); done += 1
+            if not done:
+                self._say(T("Select a sheet that came from a folded sheet."))
+            self.refresh()
+            return done
+
         def _plan_plane(self, O, D, mode):
             """The symmetry plane or the cut where the pointer is, on a sheet made from faces:
             ``{"group", "new", ("other"), "why", "lines", "text", "dims"}``. With a plane by a
@@ -3223,8 +3274,8 @@ def make_panel(app):
                 return self._plan_plane_ref(O, D)
             best = None
             for g in self._sheet_groups():
-                part = part_of(g)
-                if part.get("flat") or part.get("kind") != "surface":
+                part = self._as_faces(g)
+                if part is None:
                     continue
                 full = MF.full(part)
                 P = np.asarray(full["points"], float)
@@ -3234,6 +3285,7 @@ def make_panel(app):
             if best is None:
                 return None
             g, part, P, h = best
+            note = self._lost_note(g)
             how = self.sy_axis.currentData()
             out = {"group": g, "why": None, "text": ""}
             if how in ("face", "3pt"):                       # a plane picked before: fixed, the typed offset moves it
@@ -3273,6 +3325,8 @@ def make_panel(app):
             tot = max(Aa + Ab, 1e-30)
             if ta:
                 out["lines"] += [[q0, q1] for q0, q1 in SY.mirror_lines({"points": Pa.tolist(), "tris": ta, "mirror": pl})]
+            if note:
+                out["note"] = note
             if mode == "cut":
                 if not ta or not tb:
                     out["why"] = T("The plane does not cross the sheet.")
@@ -3559,8 +3613,10 @@ def make_panel(app):
             return other_g
 
         def _selected_surfaces(self):
+            """The selected sheets the face tools take: from faces, and folded ones (turned
+            into faces when the tool is used)."""
             return [g for g in self.tool.groups()
-                    if part_of(g).get("kind") == "surface" and not part_of(g).get("flat")]
+                    if part_of(g).get("kind") in ("surface", "folded") and not part_of(g).get("flat")]
 
         def auto_plane(self):
             """The plane the section's choice gives on the selection: across the chosen axis
@@ -3569,7 +3625,7 @@ def make_panel(app):
             gs = self._selected_surfaces() or [g for g in self.tool.groups() if not part_of(g).get("flat")]
             if not gs:
                 return None
-            P = np.vstack([np.asarray(MF.full(part_of(g))["points"], float) if part_of(g).get("kind") == "surface"
+            P = np.vstack([np.asarray(MF.full(self._as_faces(g))["points"], float) if self._as_faces(g) is not None
                            else np.asarray(solid_of(part_of(g))[0], float) for g in gs])
             how = self.sy_axis.currentData()
             if how in ("face", "3pt"):
@@ -3581,10 +3637,6 @@ def make_panel(app):
 
         def mirror_selection(self):
             """Live symmetry on each selected sheet, the plane through the selection's middle."""
-            if not self._selected_surfaces() and self.tool.groups():
-                self._say(T("Symmetry, cut and weld work on sheets made from faces for now; "
-                            "folded sheets come next."))
-                return 0
             got = self.auto_plane()
             if got is None:
                 self._say(T("Select a sheet made from faces first.") if not self._selected_surfaces()
@@ -3593,7 +3645,7 @@ def make_panel(app):
             pl, _P = got
             done = 0
             for g in self._selected_surfaces():
-                part = part_of(g)
+                part = self._as_faces(g)
                 full = MF.full(part); Pp = np.asarray(full["points"], float)
                 _a, ta = SY.clip(Pp, full["tris"], pl, 1.0); _b, tb = SY.clip(Pp, full["tris"], pl, -1.0)
                 Aa = SY.area(_a, ta) if ta else 0.0; Ab = SY.area(_b, tb) if tb else 0.0
@@ -3611,10 +3663,6 @@ def make_panel(app):
 
         def cut_selection(self):
             """Each selected sheet cut in two by the plane through the selection's middle."""
-            if not self._selected_surfaces() and self.tool.groups():
-                self._say(T("Symmetry, cut and weld work on sheets made from faces for now; "
-                            "folded sheets come next."))
-                return 0
             got = self.auto_plane()
             if got is None:
                 self._say(T("Select a sheet made from faces first.") if not self._selected_surfaces()
@@ -3624,7 +3672,7 @@ def make_panel(app):
             done = 0
             for g in self._selected_surfaces():
                 try:
-                    a, b = SY.cut(part_of(g), pl)
+                    a, b = SY.cut(self._as_faces(g), pl)
                 except ValueError:
                     continue
                 self._add_part_with(g, a, b, T("{name} (cut)", name=g.name or T("Sheet"))); done += 1
@@ -3661,15 +3709,17 @@ def make_panel(app):
 
         def weld_selected(self):
             """The selected sheets made from faces welded into the first one: one step."""
-            gs = [g for g in self.tool.groups() if part_of(g).get("kind") == "surface" and not part_of(g).get("flat")]
+            gs = self._selected_surfaces()
             if len(gs) < 2:
                 self._say(T("Select two sheets made from faces (or more) whose borders meet."))
                 return None
-            part = part_of(gs[0])
+            part = self._as_faces(gs[0])
             joined = []
             for o in gs[1:]:
-                joined += SY.weld_edges(part, part_of(o))
-                part, seam = SY.weld(part, part_of(o))
+                other = self._as_faces(o)
+                joined += SY.weld_edges(part, other)
+                part, seam = SY.weld(part, other)
+                part["rolls"] = list(part.get("rolls") or []) + list(MF.full(other).get("rolls") or [])
                 if seam == 0:
                     self._say(T("{name} does not touch the others: nothing welded.", name=o.name or T("Sheet")))
                     return None
@@ -3837,7 +3887,8 @@ def make_panel(app):
                 if plan is None:
                     return None
                 return {"lines": plan["lines"], "ok": not plan.get("why"), "fill": False,
-                        "text": plan["text"] + ("\n" + plan["why"] if plan.get("why") else ""),
+                        "text": plan["text"] + ("\n" + plan["note"] if plan.get("note") else "")
+                        + ("\n" + plan["why"] if plan.get("why") else ""),
                         "dims": None if plan.get("stage") else plan.get("dims")}
             if mode in ("corner", "notch", "lance"):
                 plan = self._plan_cut(O, D, mode)
@@ -4122,6 +4173,9 @@ def make_panel(app):
                     for i, j, ang in rp["bends"]:
                         lines.append(T("Bend {a} {d}", a=valuetag.format_angle(abs(ang)),
                                        d=T("UP") if ang > 0 else T("DOWN")))
+                    rz = MF.roll_zones(MF.full(part))
+                    if rz:
+                        lines.append(T("{n} rounded bends kept from the folded sheet", n=len(rz)))
                     probs = []
                     if rp["overlaps"]:
                         html_extra = T("The flat pattern overlaps itself ({n} places): cut it in two.", n=rp["overlaps"])

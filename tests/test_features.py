@@ -474,3 +474,32 @@ def test_bracket_box_with_every_cut():
         assert _volume(V, F) == pytest.approx(_flat_area(p) * 0.002, rel=3e-3)
     txt = dxf.dxf_text(bracket(1.0))
     assert txt.count("HOLE") >= 8 and "BEND" in txt
+
+
+def test_folded_sheet_as_faces_keeps_its_flat_pattern():
+    """A folded part turned into a sheet from faces: the same flat pattern (bend allowance
+    kept on its rounded bends), cut and welded back, or mirrored, still exact."""
+    import os, sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from bracket_box import bracket
+    from sheetmetal import convert as CV, meshflat as MF, symmetry as SY, dxf
+    p = bracket(1.0)
+    pts, _l, _b = M.flat_pieces(p)
+    want = sorted([float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))])
+    q = CV.to_surface(p)
+    r = MF.report(q)
+    assert sorted(r["size"]) == pytest.approx(want, abs=1e-9)
+    assert r["pieces"] == 1 and r["mismatch"] < 1e-9 and r["bends"] == []      # no sharp edge
+    d, d0 = dxf.flat_drawing(q), dxf.flat_drawing(p)
+    assert len(d["bend"]) == len(d0["bend"]) and not d["brake"]
+    assert sorted(x[2] for x in d["text"] if "R" in x[2]) == sorted(x[2] for x in d0["text"] if "R" in x[2])
+    pl = SY.plane((0.18, 0, 0), (1, 0, 0))
+    a, b = SY.cut(q, pl)
+    w, seam = SY.weld(a, b)
+    assert seam > 0 and sorted(MF.report(w)["size"]) == pytest.approx(want, abs=1e-9)
+    m = SY.set_mirror(q, pl, -1.0)
+    rm = MF.report(m)
+    assert rm["pieces"] == 1 and rm["mismatch"] < 1e-9 and not rm["overlaps"]
+    V, F = MF.solid(m)
+    assert len(F) > 0
+    assert CV.lost_features(p) == []

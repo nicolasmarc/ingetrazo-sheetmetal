@@ -1179,3 +1179,29 @@ def test_flat_skins_are_one_face_each_for_a_clean_step(win):
     assert len(m.faces) < len(F) / 2
     assert sum(1 for f in m.faces if f.holes) >= 10
     assert all(len(e.faces) == 2 for e in m.edges)
+
+
+def test_symmetry_and_cut_on_a_folded_sheet(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    p2, _fid = ui.M.add_flange(ui.part_of(pg), 0, 0, math.pi / 2, 0.05)
+    tool.commit(pg, p2); vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    pts, _l, _b = ui.M.flat_pieces(ui.part_of(pg))
+    want = sorted([float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))])
+    panel.sy_axis.setCurrentIndex(0)
+    assert panel.auto_plane() is not None
+    assert panel.cut_selection() == 1
+    sheets = [x for x in vp.scene.groups if ui.is_sheet(x)]
+    assert len(sheets) == 2 and all(ui.part_of(x)["kind"] == "surface" for x in sheets)
+    vp.scene.selection.clear()
+    for x in sheets:
+        vp.scene.selection.add(x)
+    panel.weld_selected()
+    sheets = [x for x in vp.scene.groups if ui.is_sheet(x)]
+    assert len(sheets) == 1
+    assert sorted(ui.MF.report(ui.part_of(sheets[0]))["size"]) == pytest.approx(want, abs=1e-9)
+    vp.scene.selection.clear(); vp.scene.selection.add(sheets[0])
+    assert panel.back_to_folded() == 1
+    assert ui.part_of(sheets[0])["kind"] == "folded"
