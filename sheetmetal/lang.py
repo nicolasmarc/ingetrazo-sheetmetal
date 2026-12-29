@@ -406,7 +406,6 @@ FR = {
     'Select a sheet made from faces first.': "Sélectionne d'abord une tôle de faces.",
     'Select a sheet with a live symmetry first.': "Sélectionne d'abord une tôle avec une symétrie en direct.",
     'Select two sheets made from faces (or more) whose borders meet.': 'Sélectionne deux tôles de faces (ou plus) dont les bords se touchent.',
-    'Sheet from faces: thickness': 'Tôle de faces : épaisseur',
     'Sheets made from faces whose borders meet become one sheet (one flat pattern, if it lies flat without overlapping).': "Des tôles de faces dont les bords se touchent deviennent une seule tôle (un seul développé, s'il se met à plat sans se chevaucher).",
     'Splits a sheet made from faces in two parts along the plane.': 'Coupe une tôle de faces en deux pièces le long du plan.',
     'Symmetry, cut, weld': 'Symétrie, coupe, soudage',
@@ -460,6 +459,7 @@ FR = {
     'ribs': 'nervures',
     '{n} rounded bends kept from the folded sheet': '{n} plis arrondis gardés de la tôle pliée',
     'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': "La tôle pliée reste une tôle pliée : ses poignées modifient la moitié, l'autre moitié suit.",
+    'Thickness of the faces': 'Épaisseur des faces',
 }
 
 ES = {
@@ -825,7 +825,6 @@ ES = {
     'Select a sheet made from faces first.': 'Selecciona primero una chapa de caras.',
     'Select a sheet with a live symmetry first.': 'Selecciona primero una chapa con simetría en directo.',
     'Select two sheets made from faces (or more) whose borders meet.': 'Selecciona dos chapas de caras (o más) cuyos bordes se tocan.',
-    'Sheet from faces: thickness': 'Chapa de caras: espesor',
     'Sheets made from faces whose borders meet become one sheet (one flat pattern, if it lies flat without overlapping).': 'Las chapas de caras cuyos bordes se tocan se convierten en una sola chapa (un solo desarrollo, si queda plano sin solaparse).',
     'Splits a sheet made from faces in two parts along the plane.': 'Divide una chapa de caras en dos piezas a lo largo del plano.',
     'Symmetry, cut, weld': 'Simetría, corte, soldadura',
@@ -879,6 +878,7 @@ ES = {
     'ribs': 'nervios',
     '{n} rounded bends kept from the folded sheet': '{n} pliegues redondeados conservados de la chapa plegada',
     'The folded sheet stays a folded sheet: its handles edit the half, the other half follows.': 'La chapa plegada sigue siendo plegada: sus tiradores modifican la mitad, la otra mitad sigue.',
+    'Thickness of the faces': 'Espesor de las caras',
 }
 
 TABLES = {"fr": FR, "es": ES}

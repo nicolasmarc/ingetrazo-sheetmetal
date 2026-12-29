@@ -1721,6 +1721,24 @@ def make_panel(app):
             self.btn_convert.setToolTip(T("Faces drawn by hand or imported (a funnel, a hopper...): "
                                           "they become a sheet part you can unfold and export."))
             gl.addWidget(self.btn_convert)
+            row = QHBoxLayout(); gl.addLayout(row)              # right under the button it goes with
+            row.addWidget(QLabel(T("Thickness of the faces")))
+            from PySide6.QtCore import QSettings as _QS
+            self.sf_side = QComboBox()
+            self.sf_side.addItem(T("On the middle"), "mid")
+            self.sf_side.addItem(T("On the arrow's side"), "pos")
+            self.sf_side.addItem(T("Away from the arrow"), "neg")
+            self.sf_side.addItem(T("Neutral fibre, no bend correction"), "neutral")
+            self.sf_side.setToolTip(T("Where the drawn faces lie in the sheet. The arrows on the part show "
+                                      "the side. Each sharp edge is then a real bend of the inner radius: "
+                                      "the flat pattern gets its bend allowance less the setbacks."))
+            i_ = self.sf_side.findData(_QS().value("sheetmetal/surface_side", "mid") or "mid")
+            self.sf_side.setCurrentIndex(i_ if i_ >= 0 else 0)
+            self.sf_flip = QPushButton(T("Flip the arrow"))
+            self.sf_flip.setToolTip(T("Turns the faces over: the metal goes to the other side."))
+            row.addWidget(self.sf_side); row.addWidget(self.sf_flip)
+            self.sf_side.currentIndexChanged.connect(lambda *_a: self._surface_side())
+            self.sf_flip.clicked.connect(lambda *_a: self._surface_flip())
             f = QFormLayout(); gl.addLayout(f)
             self.w = L(0.3, 0.001); self.d = L(0.2, 0.001)
             f.addRow(T("Width"), self.w); f.addRow(T("Depth"), self.d)
@@ -1847,23 +1865,6 @@ def make_panel(app):
                 box.currentIndexChanged.connect(
                     lambda _i, b=box, k=k: _QS().setValue(k, b.currentData()))
             row.addWidget(self.bstyle); row.addWidget(self.bmeasure)
-            row = QHBoxLayout(); gl.addLayout(row)
-            row.addWidget(QLabel(T("Sheet from faces: thickness")))
-            self.sf_side = QComboBox()
-            self.sf_side.addItem(T("On the middle"), "mid")
-            self.sf_side.addItem(T("On the arrow's side"), "pos")
-            self.sf_side.addItem(T("Away from the arrow"), "neg")
-            self.sf_side.addItem(T("Neutral fibre, no bend correction"), "neutral")
-            self.sf_side.setToolTip(T("Where the drawn faces lie in the sheet. The arrows on the part show "
-                                      "the side. Each sharp edge is then a real bend of the inner radius: "
-                                      "the flat pattern gets its bend allowance less the setbacks."))
-            i_ = self.sf_side.findData(_QS().value("sheetmetal/surface_side", "mid") or "mid")
-            self.sf_side.setCurrentIndex(i_ if i_ >= 0 else 0)
-            self.sf_flip = QPushButton(T("Flip the arrow"))
-            self.sf_flip.setToolTip(T("Turns the faces over: the metal goes to the other side."))
-            row.addWidget(self.sf_side); row.addWidget(self.sf_flip)
-            self.sf_side.currentIndexChanged.connect(lambda *_a: self._surface_side())
-            self.sf_flip.clicked.connect(lambda *_a: self._surface_flip())
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)

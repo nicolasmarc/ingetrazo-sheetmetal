@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.24
+
+- FR : le choix d'épaisseur des tôles de faces (au milieu, côté flèche, à l'opposé, fibre neutre) et « Inverser la flèche » sont dans la section Nouvelle tôle, juste sous « Faire une tôle des faces sélectionnées » : on règle avant de convertir, et le même réglage change la tôle de faces sélectionnée.
+- EN: the thickness choice for sheets from faces (middle, arrow's side, away from it, neutral fibre) and "Flip the arrow" are in the New sheet section, right under "Make the selected faces a sheet": set it before converting; the same setting changes the selected sheet from faces.
+
 ## 0.3.23
 
 - FR : symétrie en direct plus complète sur une tôle pliée :
