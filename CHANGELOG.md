@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.20
+
+- FR : déplacer une tôle avec l'outil Déplacer (ou Rotation, ou un outil de dessin) ne tire plus un bord : les poignées de la tôle ne s'affichent et ne prennent le clic qu'avec l'outil Sélection.
+- FR : les plans se voient : chaque plan de symétrie en direct est dessiné sur sa pièce (violet), et, section Symétrie ouverte, le plan de la sélection (en travers de l'axe choisi, au milieu de la sélection, ou la face / les 3 points) est tracé en pointillé orange. Boutons « Symétrie au milieu de la sélection » et « Couper au milieu de la sélection », comme dans SubD. Sur une tôle pliée, un message dit que ces outils sont pour les tôles de faces pour l'instant.
+- FR : les faces planes de la tôle (peaux percées comprises) sont des faces entières avec leurs trous, plus des éventails de triangles : un STEP exporté n'a plus d'arêtes surnuméraires (caisson : 144 faces → 90).
+- EN: moving a sheet with the Move tool (or Rotate, or a drawing tool) no longer pulls an edge: the sheet's handles only show and take clicks with the Select tool.
+- EN: the planes show: every live symmetry plane is drawn on its part (violet), and with the Symmetry section open the selection's plane (across the chosen axis through the selection's middle, or the face / 3 points) is drawn dashed orange. "Symmetry at the selection's middle" and "Cut at the selection's middle" buttons, as in SubD. On a folded sheet, a message says these tools are for sheets made from faces for now.
+- EN: the sheet's flat faces (holed skins included) are whole faces with their holes, no more fans of triangles: an exported STEP has no stray edges (box: 144 faces → 90).
+
 ## 0.3.19
 
 - FR : plan par 3 points — chaque point s'accroche aussi aux sommets et aux arêtes seules (sans face), en plus des faces : bout d'une ligne de construction, coin, point sur une arête ; l'aperçu dit où le point est pris. Un sommet caché derrière une face n'est pas pris.

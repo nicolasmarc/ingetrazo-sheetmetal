@@ -244,3 +244,15 @@ def toggle_seam(part, a, b):
     if not keep:
         q.pop("seams", None)
     return q
+
+
+def plane_quad(P, pl, margin=0.06):
+    """A rectangle of the plane round the points ``P`` (for showing the plane): 4 corners."""
+    P = np.asarray(P, float)
+    n = np.asarray(pl["n"], float); o = np.asarray(pl["o"], float)
+    ea = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0]); ea /= np.linalg.norm(ea)
+    eb = np.cross(n, ea)
+    m = margin * max(float(np.ptp(P, axis=0).max()) if len(P) else 1.0, 1e-6)
+    a = (P - o) @ ea; b = (P - o) @ eb
+    A0, A1, B0, B1 = a.min() - m, a.max() + m, b.min() - m, b.max() + m
+    return [o + ea * u + eb * v for u, v in ((A0, B0), (A1, B0), (A1, B1), (A0, B1))]

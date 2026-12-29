@@ -445,6 +445,12 @@ FR = {
     'on a vertex': 'sur un sommet',
     'on an edge': 'sur une arête',
     'on a face': 'sur une face',
+    'Plane of the selection': 'Plan de la sélection',
+    'Pick the plane first (a face or 3 points).': "Choisis d'abord le plan (une face ou 3 points).",
+    "Symmetry at the selection's middle": 'Symétrie au milieu de la sélection',
+    "Cut at the selection's middle": 'Couper au milieu de la sélection',
+    'Like SubD: the plane across the chosen axis through the middle of the selected sheets (shown dashed), at once.': "Comme SubD : le plan en travers de l'axe choisi, au milieu des tôles sélectionnées (en pointillé), tout de suite.",
+    'Symmetry, cut and weld work on sheets made from faces for now; folded sheets come next.': "La symétrie, la coupe et le soudage marchent pour l'instant sur les tôles de faces ; les tôles pliées viendront ensuite.",
 }
 
 ES = {
@@ -849,6 +855,12 @@ ES = {
     'on a vertex': 'en un vértice',
     'on an edge': 'en una arista',
     'on a face': 'en una cara',
+    'Plane of the selection': 'Plano de la selección',
+    'Pick the plane first (a face or 3 points).': 'Elige primero el plano (una cara o 3 puntos).',
+    "Symmetry at the selection's middle": 'Simetría en el centro de la selección',
+    "Cut at the selection's middle": 'Cortar en el centro de la selección',
+    'Like SubD: the plane across the chosen axis through the middle of the selected sheets (shown dashed), at once.': 'Como SubD: el plano transversal al eje elegido, en el centro de las chapas seleccionadas (en discontinuo), al instante.',
+    'Symmetry, cut and weld work on sheets made from faces for now; folded sheets come next.': 'La simetría, el corte y la soldadura funcionan por ahora en chapas de caras; las chapas plegadas vendrán después.',
 }
 
 TABLES = {"fr": FR, "es": ES}

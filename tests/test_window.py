@@ -1135,3 +1135,47 @@ def test_three_points_on_loose_edges_without_faces(win):
     n = np.cross(p2 - p1, p3 - p1); n /= np.linalg.norm(n)
     assert abs(float(np.asarray(panel._plane_ref["n"]) @ n)) == pytest.approx(1.0, abs=1e-9)
     panel.sy_axis.setCurrentIndex(0); tool.mode = None
+
+
+def test_selection_plane_shown_and_applied_and_host_tools_keep_their_clicks(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    a, b, W = 0.1, 0.06, 0.2
+    polys = [[(0.05, 0, 0), (0.05 + W, 0, 0), (0.05 + W, a, 0), (0.05, a, 0)][::-1],
+             [(0.05, 0, 0), (0.05, 0, b), (0.05 + W, 0, b), (0.05 + W, 0, 0)][::-1],
+             [(0.05, a, 0), (0.05 + W, a, 0), (0.05 + W, a, b), (0.05, a, b)][::-1]]
+    g = ui.new_group(ui.MF.new_surface(polys, t=0.002), "U"); vp.scene.groups.append(g)
+    vp.scene.version += 1; vp.scene.selection.add(g); panel.refresh()
+    panel.focus_section("symmetry"); panel.sy_axis.setCurrentIndex(0); _pump(app, 0.05)
+    pl, _P = panel.auto_plane()
+    assert pl["o"][0] == pytest.approx(0.15)                   # the middle of the selection, across X
+    assert panel.mirror_selection() == 1
+    m = ui.part_of(g)["mirror"]
+    assert m["o"][0] == pytest.approx(0.15) and ui.MF.report(ui.part_of(g))["pieces"] == 1
+    from PySide6.QtGui import QImage, QPainter
+    img = QImage(800, 600, QImage.Format_ARGB32); img.fill(0)
+    painter = QPainter(img); tool._paint_planes(painter); painter.end()   # draws, no error
+    # with the host's Move tool, the sheet's handles step aside
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    vp.scene.selection.add(pg)
+    assert tool.handles()
+    w._activate_tool("move"); _pump(app, 0.05)
+    assert not tool.host_free() and tool.handles() == []
+    w._activate_tool("select"); _pump(app, 0.05)
+    assert tool.host_free() and tool.handles()
+
+
+def test_flat_skins_are_one_face_each_for_a_clean_step(win):
+    """The skins cut by holes come out as one face with its holes, not a fan of triangles:
+    no stray edges once exported (STEP), and the solid stays closed."""
+    import os, sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from bracket_box import bracket
+    sm = _ext(); ui = sm.ui
+    V, F = ui.M.solid(bracket(1.0))
+    m = ui.mesh_of(V, F)
+    assert len(m.faces) < len(F) / 2
+    assert sum(1 for f in m.faces if f.holes) >= 10
+    assert all(len(e.faces) == 2 for e in m.edges)

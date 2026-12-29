@@ -109,19 +109,122 @@ def _command_base():
     return Command
 
 
+def merge_coplanar(verts, faces):
+    """The faces lying in one plane and touching joined into one face: ``[[outer ring,
+    hole rings...], ...]`` (vertex indices). A flat skin cut by holes is then one face with
+    its holes, not a fan of triangles — no stray edges in an exported STEP. Where the
+    joined outline is not plain (a vertex where it touches itself), the faces stay apart."""
+    V = np.asarray(verts, float)
+    F = [list(map(int, f)) for f in faces]
+    n = len(F)
+    if not n:
+        return []
+    scale = float(np.ptp(V, axis=0).max()) if len(V) else 1.0
+    N = np.zeros((n, 3)); d = np.zeros(n)
+    for k, f in enumerate(F):
+        P = V[f]
+        nn = np.cross(P - P.mean(0), np.roll(P, -1, axis=0) - P.mean(0)).sum(0)
+        ln = float(np.linalg.norm(nn))
+        N[k] = nn / ln if ln > 1e-300 else 0.0
+        d[k] = float(N[k] @ P[0])
+    par = list(range(n))
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]; i = par[i]
+        return i
+    by = {}
+    for k, f in enumerate(F):
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            by.setdefault((min(a, b), max(a, b)), []).append(k)
+    tol_d = 1e-9 * max(scale, 1e-9)
+    for ks in by.values():
+        if len(ks) == 2:
+            a, b = ks
+            if float(N[a] @ N[b]) > 1 - 1e-10 and abs(d[a] - d[b]) < tol_d:
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    par[ra] = rb
+    groups = {}
+    for k in range(n):
+        groups.setdefault(find(k), []).append(k)
+    out = []
+    for ks in groups.values():
+        if len(ks) == 1:
+            out.append([F[ks[0]]]); continue
+        directed = {}
+        for k in ks:
+            f = F[k]
+            for i in range(len(f)):
+                e = (f[i], f[(i + 1) % len(f)])
+                directed[e] = directed.get(e, 0) + 1
+        border = [e for e, c in directed.items() if c == 1 and (e[1], e[0]) not in directed]
+        nxt = {}
+        ok = True
+        for a, b in border:
+            if a in nxt:
+                ok = False; break
+            nxt[a] = b
+        loops = []
+        if ok:
+            seen = set()
+            for a0 in list(nxt):
+                if a0 in seen:
+                    continue
+                loop = [a0]; seen.add(a0); a = nxt[a0]
+                while a != a0:
+                    if a in seen or a not in nxt:
+                        ok = False; break
+                    loop.append(a); seen.add(a); a = nxt[a]
+                if not ok:
+                    break
+                loops.append(loop)
+        if ok and loops:
+            nrm = N[ks[0]]
+            ea = np.cross(nrm, [1.0, 0, 0] if abs(nrm[0]) < 0.9 else [0, 1.0, 0]); ea /= np.linalg.norm(ea)
+            eb = np.cross(nrm, ea)
+
+            def area(lp):
+                Q = V[lp]; x = Q @ ea; y = Q @ eb
+                return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+            ar = [area(lp) for lp in loops]
+            outer = [i for i, a in enumerate(ar) if a > 0]
+            if len(outer) == 1 and all(a < 0 for i, a in enumerate(ar) if i != outer[0]):
+                o = outer[0]
+                out.append([loops[o]] + [lp for i, lp in enumerate(loops) if i != o])
+                continue
+        out += [[F[k]] for k in ks]
+    return out
+
+
 def mesh_of(verts, faces, crease_deg=30.0):
     """An IngeTrazo mesh: edges between faces closer than ``crease_deg`` are soft (bends
-    shade round, the sheet's sharp edges stay drawn)."""
+    shade round, the sheet's sharp edges stay drawn). Faces in one plane are one face."""
     try:
-        from core.history import mesh_from_arrays            # IngeTrazo 0.6.6+
-        m = mesh_from_arrays(np.asarray(verts, float), [list(f) for f in faces], smooth=False)
-    except ImportError:                                      # older IngeTrazo: face by face
         from core.mesh import Mesh
-        from PySide6.QtGui import QVector3D
-        m = Mesh()
         V = np.asarray(verts, float)
-        for f in faces:
-            m.add_face([QVector3D(*map(float, V[i])) for i in f])
+        merged = merge_coplanar(V, faces)
+        rings = [r for fc in merged for r in fc]
+        m = Mesh()
+        m.add_faces_bulk(V[np.concatenate([np.asarray(r, np.int64) for r in rings])],
+                         np.array([len(r) for r in rings], np.int64),
+                         np.array([len(fc) for fc in merged], np.int64))
+        if not m.faces:
+            raise ValueError("empty")
+    except Exception:                                        # noqa: BLE001
+        m = None
+    if m is None:
+        try:
+            from core.history import mesh_from_arrays        # IngeTrazo 0.6.6+
+            m = mesh_from_arrays(np.asarray(verts, float), [list(f) for f in faces], smooth=False)
+        except ImportError:                                  # older IngeTrazo: face by face
+            from core.mesh import Mesh
+            from PySide6.QtGui import QVector3D
+            m = Mesh()
+            V = np.asarray(verts, float)
+            for f in faces:
+                m.add_face([QVector3D(*map(float, V[i])) for i in f])
     cos_lim = math.cos(math.radians(crease_deg))
     for e in m.edges:
         if len(e.faces) == 2:
@@ -404,9 +507,19 @@ class Tool:
         return max(float(np.linalg.norm(q1 - q0)) / 50.0, 1e-6)
 
     # ---- handles
+    def host_free(self):
+        """The host's own tool leaves the sheet to us: only with Select (or no tool) do the
+        handles show and take clicks; with Move, Rotate, a drawing tool… they step aside."""
+        vp = self.vp
+        tool = getattr(vp, "active_tool", None) if vp is not None else None
+        if tool is None:
+            return True
+        return getattr(tool, "name", "") in ("Select", "Lasso Select") or \
+            type(tool).__name__ in ("SelectTool", "LassoSelectTool")
+
     def handles(self, group=None):
         g = group or self.group()
-        if g is None or not self.enabled:
+        if g is None or not self.enabled or not self.host_free():
             return []
         part = part_of(g)
         if part is None or part.get("flat") or part.get("kind") != "folded":
@@ -1046,6 +1159,10 @@ class Tool:
         from PySide6.QtCore import QPointF, QRectF, Qt
         from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
         self._paint_ghost(p)
+        try:
+            self._paint_planes(p)
+        except Exception:                                    # noqa: BLE001 — drawing never breaks the view
+            pass
         g = self.group()
         if g is None:
             return
@@ -1145,6 +1262,57 @@ class Tool:
     def _same(h1, h2):
         keys = ("kind", "pid", "edge", "fid", "sign", "vertex")
         return all(h1.get(k) == h2.get(k) for k in keys)
+
+    def _paint_planes(self, p):
+        """The symmetry planes: every live one, filled; and, while the symmetry section is
+        open or its tool armed, the plane it would use on the selection (dashed)."""
+        from PySide6.QtCore import QPointF, Qt as _Qt
+        from PySide6.QtGui import QBrush, QColor, QPen, QPolygonF
+        if self.vp is None:
+            return
+        p.setRenderHint(p.RenderHint.Antialiasing)
+
+        def quad(pts, fill, pen):
+            xy, fr = self.px(pts)
+            if not all(fr):
+                return None
+            poly = QPolygonF([QPointF(*q) for q in xy])
+            p.setPen(pen); p.setBrush(QBrush(fill)); p.drawPolygon(poly)
+            p.setBrush(_Qt.NoBrush)
+            return xy
+        for g in self.vp.scene.groups:
+            if not is_sheet(g) or getattr(g, "visible", True) is False:
+                continue
+            part = g.ext[KEY]
+            if part.get("kind") != "surface" or not part.get("mirror") or part.get("flat"):
+                continue
+            part = part_of(g)
+            full = MF.full(part)
+            pen = QPen(QColor("#7048e8"), 1.4); pen.setStyle(_Qt.DashLine)
+            quad(SY.plane_quad(full["points"], part["mirror"]), QColor(112, 72, 232, 38), pen)
+        panel = self.panel
+        show = self.mode in ("mirror", "cut") and self.ghost is None
+        try:
+            show = show or (self.mode is None and panel.sy_axis.isVisible())
+        except Exception:                                    # noqa: BLE001
+            pass
+        if show and self.mode is None:
+            sel = panel._selected_surfaces()
+            if sel and all(part_of(g).get("mirror") for g in sel):
+                show = False                                 # its own plane is drawn already
+        if not show:
+            return
+        got = panel.auto_plane()
+        if got is None:
+            return
+        pl, P = got
+        pen = QPen(QColor("#e8590c"), 1.6); pen.setStyle(_Qt.DashLine)
+        xy = quad(SY.plane_quad(P, pl), QColor(232, 89, 12, 30), pen)
+        if xy is not None:
+            from PySide6.QtGui import QFont
+            f = QFont(p.font()); f.setPointSizeF(max(8.0, f.pointSizeF() * 0.95)); p.setFont(f)
+            p.setPen(QColor("#c2410c"))
+            p.drawText(QPointF(*np.asarray(xy[1], float)) + QPointF(6, -6), T("Plane of the selection"))
 
     def _side_arrows(self, part):
         """Where the metal goes, a few arrows ``(foot, tip)`` in 3D (none for the neutral
@@ -1807,7 +1975,7 @@ def make_panel(app):
             self.sy_axis.addItem(T("By a face (click it first)"), "face")
             self.sy_axis.addItem(T("By 3 points (click them first)"), "3pt")
             self._plane_ref = None; self._plane_pts = []
-            self.sy_axis.currentIndexChanged.connect(lambda *_a: self._reset_plane())
+            self.sy_axis.currentIndexChanged.connect(lambda *_a: (self._reset_plane(), self.app.viewport.update()))
             self.sy_axis.setToolTip(T("The plane stands across this axis; it goes through the point "
                                       "under the pointer, snaps to the part's middle, or where the "
                                       "typed dimension says.") + "\n" +
@@ -1818,6 +1986,14 @@ def make_panel(app):
             self.sy_other.setToolTip(T("Live symmetry keeps the larger side of the plane and mirrors it; "
                                        "tick to keep the other one."))
             f.addRow(self.sy_other)
+            row0 = QHBoxLayout()
+            self.btn_mirror_sel = QPushButton(icon("mirror"), T("Symmetry at the selection's middle"))
+            self.btn_mirror_sel.setToolTip(T("Like SubD: the plane across the chosen axis through the middle of "
+                                             "the selected sheets (shown dashed), at once."))
+            self.btn_cut_sel = QPushButton(icon("cut"), T("Cut at the selection's middle"))
+            row0.addWidget(self.btn_mirror_sel); row0.addWidget(self.btn_cut_sel); f.addRow(row0)
+            self.btn_mirror_sel.clicked.connect(lambda *_a: self.mirror_selection())
+            self.btn_cut_sel.clicked.connect(lambda *_a: self.cut_selection())
             self.btn_mirror = QPushButton(icon("mirror"), T("Live symmetry: click the sheet"))
             self.btn_mirror.setToolTip(T("A sheet made from faces becomes symmetric about the plane: one half "
                                          "is kept, the other is its mirror image, welded along the plane. "
@@ -2523,6 +2699,7 @@ def make_panel(app):
                 return
             self.tool.mode = mode
             self.tool.ghost = None
+            self.tool._armed_tool = getattr(self.app.viewport, "active_tool", None)
             self.tool.take_keys()
             msg = {"hinge1": T("Click near a free edge: it gets the hinge and a new leaf (Esc: cancel). "
                                "Two plates selected: the hinge joins them."),
@@ -3381,6 +3558,81 @@ def make_panel(app):
             vp.update()
             return other_g
 
+        def _selected_surfaces(self):
+            return [g for g in self.tool.groups()
+                    if part_of(g).get("kind") == "surface" and not part_of(g).get("flat")]
+
+        def auto_plane(self):
+            """The plane the section's choice gives on the selection: across the chosen axis
+            through the middle of the selected sheets (all of them together), or the face /
+            3-point plane once picked. ``(plane, points)`` or None."""
+            gs = self._selected_surfaces() or [g for g in self.tool.groups() if not part_of(g).get("flat")]
+            if not gs:
+                return None
+            P = np.vstack([np.asarray(MF.full(part_of(g))["points"], float) if part_of(g).get("kind") == "surface"
+                           else np.asarray(solid_of(part_of(g))[0], float) for g in gs])
+            how = self.sy_axis.currentData()
+            if how in ("face", "3pt"):
+                return (self._plane_ref, P) if self._plane_ref is not None else None
+            k = int(how or 0)
+            n = np.zeros(3); n[k] = 1.0
+            mid = (float(P[:, k].min()) + float(P[:, k].max())) / 2
+            return SY.plane(n * mid, n), P
+
+        def mirror_selection(self):
+            """Live symmetry on each selected sheet, the plane through the selection's middle."""
+            if not self._selected_surfaces() and self.tool.groups():
+                self._say(T("Symmetry, cut and weld work on sheets made from faces for now; "
+                            "folded sheets come next."))
+                return 0
+            got = self.auto_plane()
+            if got is None:
+                self._say(T("Select a sheet made from faces first.") if not self._selected_surfaces()
+                          else T("Pick the plane first (a face or 3 points)."))
+                return 0
+            pl, _P = got
+            done = 0
+            for g in self._selected_surfaces():
+                part = part_of(g)
+                full = MF.full(part); Pp = np.asarray(full["points"], float)
+                _a, ta = SY.clip(Pp, full["tris"], pl, 1.0); _b, tb = SY.clip(Pp, full["tris"], pl, -1.0)
+                Aa = SY.area(_a, ta) if ta else 0.0; Ab = SY.area(_b, tb) if tb else 0.0
+                keep = 1.0 if (Aa >= Ab) != bool(self.sy_other.isChecked()) else -1.0
+                if (keep > 0 and not ta) or (keep < 0 and not tb):
+                    keep = -keep
+                try:
+                    q = SY.set_mirror(part, pl, keep)
+                except ValueError:
+                    self._say(T("The kept half does not reach the plane: the two halves would not join."))
+                    continue
+                self.tool.commit(g, SY.open_if_closed(q, SY.mirror_lines(q))); done += 1
+            self.refresh()
+            return done
+
+        def cut_selection(self):
+            """Each selected sheet cut in two by the plane through the selection's middle."""
+            if not self._selected_surfaces() and self.tool.groups():
+                self._say(T("Symmetry, cut and weld work on sheets made from faces for now; "
+                            "folded sheets come next."))
+                return 0
+            got = self.auto_plane()
+            if got is None:
+                self._say(T("Select a sheet made from faces first.") if not self._selected_surfaces()
+                          else T("Pick the plane first (a face or 3 points)."))
+                return 0
+            pl, _P = got
+            done = 0
+            for g in self._selected_surfaces():
+                try:
+                    a, b = SY.cut(part_of(g), pl)
+                except ValueError:
+                    continue
+                self._add_part_with(g, a, b, T("{name} (cut)", name=g.name or T("Sheet"))); done += 1
+            if not done:
+                self._say(T("The plane does not cross the sheet."))
+            self.refresh()
+            return done
+
         def _reset_plane(self):
             self._plane_ref = None; self._plane_pts = []
 
@@ -4059,6 +4311,12 @@ def setup_ui(app):
     def tick():
         try:
             flt.hook(app)
+        except Exception:                                    # noqa: BLE001
+            pass
+        try:
+            if tool.mode is not None and not tool.host_free() and getattr(tool, "_armed_tool", None) is not \
+                    getattr(tool.vp, "active_tool", None):
+                tool.mode = None; tool.ghost = None; tool.end_dims(); tool.vp.update()   # the host's tool now
         except Exception:                                    # noqa: BLE001
             pass
         try:
