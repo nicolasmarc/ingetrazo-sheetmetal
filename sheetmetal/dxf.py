@@ -129,6 +129,11 @@ def _roll_lines(part, zones, src, res, P, h, labels, out, per_metre=1000.0):
         _label(a, b, h, bend_text(ang, is_up, labels) + f" R{z['r'] * per_metre:.4g}", out)
 
 
+def FT_form_label(fm, fmt):
+    from . import features as FT
+    return FT.form_label(fm, fmt)
+
+
 def _split_holes(out, loops):
     """The largest loop is the outline; any other loop is a hole."""
     loops = [lp for lp in loops if len(lp) >= 3]
@@ -168,6 +173,7 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
     "text": [(point, height, text, angle_deg)]}`` in metres, 2D."""
     labels = labels or {}
     from . import convert as CV
+    orig = part
     part = CV.shown(part)                                # a folded half with its live symmetry
     up = labels.get("up", "UP"); down = labels.get("down", "DOWN")
     out = _empty()
@@ -228,6 +234,15 @@ def flat_drawing(part, labels=None, per_metre=1000.0):
             if line is not None:
                 txt += f" R{float(part.get('r', t)) * per_metre:.4g}"
             _label(a, b, h, txt, out)
+        if orig is not part and orig.get("kind") == "folded":
+            fmt = lambda v: f"{float(v) * per_metre:.4g}"                   # noqa: E731
+            forms, ribs = CV.view_marks(orig)
+            for Q, fm in forms:
+                out["form"].append(Q)
+                out["text"].append((np.mean(Q, axis=0), h, FT_form_label(fm, fmt), 0.0))
+            for a, b in ribs:
+                out["rib"].append((a, b))
+                _label(a, b, h, labels.get("rib", "RIB"), out)
         return out
     pts, loops, lines = M.flat_pieces(part)
     _split_holes(out, [_clean(np.asarray(lp)) for lp in _loops(list(pts), loops)])

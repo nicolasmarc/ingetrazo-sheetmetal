@@ -1242,3 +1242,41 @@ def test_live_symmetry_on_a_folded_sheet_keeps_its_handles(win):
     from sheetmetal import dxf
     assert "BEND" in dxf.dxf_text(part2)
     assert panel.remove_mirror() == 1 and not ui.part_of(pg).get("mirror")
+
+
+def test_live_symmetry_mirrors_gussets_and_formed_features(win):
+    app, w = win
+    sm = _ext(); ui = sm.ui; panel = sm._STATE["panel"]; tool = panel.tool; vp = w.viewport
+    vp.scene.groups.clear(); vp.scene.selection.clear()
+    pg = panel.create_plate(); _pump(app, 0.05)
+    p2, fid = ui.M.add_flange(ui.part_of(pg), 0, 0, math.pi / 2, 0.05)
+    tool.commit(pg, p2); vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    panel.sy_axis.setCurrentIndex(0); panel.sy_other.setChecked(False)
+    assert panel.mirror_selection() == 1
+    pl = ui.part_of(pg)["mirror"]
+    # gussets on the kept half: they take the plane, and show their mirror images
+    panel.gn.setValue(1); panel.gleg.set_metres(0.0)
+    A, B = ui.FT.bend_span(ui.part_of(pg), fid)
+    span = float(np.linalg.norm(B - A))
+    kept = [z for z in (0.2 * span, 0.8 * span)
+            if float(ui.SY.signed(A + (B - A) / span * z, pl)) > 0][0]
+    gs = panel.add_gussets(pg, ui.part_of(pg), fid, at=[kept])
+    assert gs and all(ui.part_of(x).get("mirror") == pl for x in gs)
+    V, F = ui.solid_of(ui.part_of(gs[0]))
+    V = np.asarray(V)
+    s = ui.SY.signed(V, pl)
+    assert s.min() < -1e-3 and s.max() > 1e-3                    # the gusset and its mirror image
+    # the plane removed: the gussets lose it with the sheet
+    assert panel.remove_mirror() == 1
+    assert not ui.part_of(gs[0]).get("mirror")
+    # louvres on the half: shown twice and laid out twice in the DXF
+    vp.scene.selection.clear(); vp.scene.selection.add(pg)
+    panel.mirror_selection()
+    part = ui.part_of(pg)
+    q = dict(part); q["forms"] = [{"panel": 0, "c": [0.05 if float(ui.SY.signed(ui.M.panels(part)[0][0].world(np.array([0.05, 0.1])), pl)) > 0 else 0.25, 0.1],
+                                   "kind": "emboss_round", "w": 0.02, "l": 0.02, "h": 0.003, "a": 0.0, "side": 1.0}]
+    from sheetmetal import dxf
+    d = dxf.flat_drawing(q)
+    assert len(d["form"]) == 2
+    RV, RF = ui.CV.feature_solids(q)
+    assert len(RF) > 0 and ui.SY.signed(RV, pl).min() < 0 < ui.SY.signed(RV, pl).max()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.23
+
+- FR : symétrie en direct plus complète sur une tôle pliée :
+  - les goussets posés sur la moitié prennent le plan de leur tôle : chacun est montré avec son image miroir (et le suit quand le plan est retiré ou figé) ;
+  - nervures, ouïes, emboutis et charnons de la moitié sont montrés avec leurs images, et les ouïes / emboutis / nervures sont aussi au DXF des deux côtés ;
+  - les aperçus des outils (perçages, goussets, nervures, formage, coins, encoches, languettes, bords, charnière) montrent aussi l'image miroir avant le clic.
+- EN: fuller live symmetry on a folded sheet:
+  - gussets placed on the half take their sheet's plane: each is shown with its mirror image (and follows when the plane is removed or made final);
+  - the half's ribs, louvres, embosses and knuckles are shown with their images, and louvres / embosses / ribs are in the DXF on both sides;
+  - the tools' previews (holes, gussets, ribs, forming, corners, notches, lanced tabs, edges, hinge) also show the mirror image before the click.
+
 ## 0.3.22
 
 - FR : symétrie en direct sur une tôle pliée — elle reste une tôle pliée : ses poignées (tirer, plier, angle, côtés…) modifient la moitié gardée et l'autre moitié suit, comme dans SubD. L'affichage, le développé, le DXF et le rapport sont ceux de la tôle entière (la moitié coupée au plan, soudée à son image). Pendant un glisser, l'aperçu montre la moitié et son image sans les souder (rapide) ; au relâcher, la tôle exacte. Les poignées au-delà du plan sont cachées. « Figer la symétrie » en fait une tôle de faces (« Revenir à la tôle pliée » la rend), « Retirer la symétrie » rend la moitié seule.

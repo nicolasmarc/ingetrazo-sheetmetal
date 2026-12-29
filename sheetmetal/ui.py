@@ -254,7 +254,13 @@ def solid_of(part, quick=False):
             R = SY.reflect(V, pl)
             return np.r_[V, R], [list(f) for f in F] + [[i + len(V) for i in f[::-1]] for f in F]
         try:
-            return MF.solid(CV.mirror_view(part))
+            V, F = MF.solid(CV.mirror_view(part))
+            if not part.get("flat"):
+                RV, RF = CV.feature_solids(part)
+                if len(RV):
+                    base = len(V); V = np.r_[np.asarray(V, float), RV]
+                    F = list(F) + [[i + base for i in f] for f in RF]
+            return V, F
         except ValueError:
             half = dict(part); half.pop("mirror")
             return M.solid(half)
@@ -1310,8 +1316,9 @@ class Tool:
             if not is_sheet(g) or getattr(g, "visible", True) is False:
                 continue
             part = g.ext[KEY]
-            if part.get("kind") not in ("surface", "folded") or not part.get("mirror") or part.get("flat"):
-                continue
+            if part.get("kind") not in ("surface", "folded") or not part.get("mirror") or part.get("flat") \
+                    or part.get("of_group"):
+                continue                                     # a gusset's plane is its sheet's
             part = part_of(g)
             try:
                 full = MF.full(CV.shown(part))
@@ -2932,6 +2939,7 @@ def make_panel(app):
                     return None
                 if mode == "mirror":
                     self.tool.commit(plan["group"], plan["new"])
+                    self._sync_mirrors(plan["group"])
                 else:
                     self._add_part_with(plan["group"], plan["new"], plan["other"],
                                         T("{name} (cut)", name=plan["group"].name or T("Sheet")))
@@ -3293,6 +3301,35 @@ def make_panel(app):
             if not done:
                 self._say(T("Select a sheet that came from a folded sheet."))
             self.refresh()
+            return done
+
+        def _sync_mirrors(self, parent):
+            """The gussets welded on a sheet take its live plane (or lose it with it)."""
+            uid = getattr(parent, "uid", None)
+            if uid is None:
+                return 0
+            pp = part_of(parent)
+            pl = pp.get("mirror") if pp is not None and pp.get("kind") == "folded" else None
+            done = 0
+            for x in list(self.app.viewport.scene.groups):
+                if x is parent or not is_sheet(x):
+                    continue
+                q = part_of(x)
+                if q.get("of_group") != uid or q.get("kind") != "folded":
+                    continue
+                if (q.get("mirror") or None) == (pl or None):
+                    continue
+                q = copy.deepcopy(q)
+                if pl:
+                    q["mirror"] = copy.deepcopy(pl)
+                else:
+                    q.pop("mirror", None)
+                try:
+                    if pl:
+                        CV.mirror_view(q)
+                    self.tool.commit(x, q); done += 1
+                except ValueError:
+                    pass
             return done
 
         def _folded_half(self, g):
@@ -3719,6 +3756,7 @@ def make_panel(app):
                     self._say(T("The kept half does not reach the plane: the two halves would not join."))
                     continue
                 self.tool.commit(g, q); done += 1
+                self._sync_mirrors(g)
             self.refresh()
             return done
 
@@ -3754,6 +3792,11 @@ def make_panel(app):
                 elif part.get("kind") == "folded" and part.get("mirror"):
                     b = SY.bake(CV.mirror_view(part)); b["from_folded"] = self._folded_half(g)
                     self.tool.commit(g, b); done += 1
+                    uid = getattr(g, "uid", None)
+                    for x in list(self.app.viewport.scene.groups):      # its gussets, made final too
+                        q = part_of(x) if is_sheet(x) and x is not g else None
+                        if q and q.get("of_group") == uid and q.get("mirror"):
+                            self.tool.commit(x, SY.bake(CV.mirror_view(q))); done += 1
             if not done:
                 self._say(T("Select a sheet with a live symmetry first."))
             self.refresh()
@@ -3766,6 +3809,7 @@ def make_panel(app):
                 if part.get("kind") in ("surface", "folded") and part.get("mirror"):
                     q = dict(part); q.pop("mirror", None)
                     self.tool.commit(g, q); done += 1
+                    self._sync_mirrors(g)
             if not done:
                 self._say(T("Select a sheet with a live symmetry first."))
             self.refresh()
@@ -3914,8 +3958,22 @@ def make_panel(app):
                 self.tool.commit_many(items)
             self.refresh()
 
+        MIRRORED_PREVIEWS = ("hole", "gusset", "rib", "form", "corner", "notch", "lance", "hem", "jog", "hinge1")
+
         def ghost(self, O, D):
-            """The preview under the cursor while a placing mode is armed."""
+            """The preview under the cursor while a placing mode is armed; on a folded sheet
+            with a live plane, the mirror image of what would be placed is shown too."""
+            g = self._ghost(O, D)
+            if not g or self.tool.mode not in self.MIRRORED_PREVIEWS or not g.get("lines"):
+                return g
+            hit = self._hit(O, D, ("folded",))
+            pl = part_of(hit[0]).get("mirror") if hit is not None else None
+            if pl:
+                g = dict(g)
+                g["lines"] = list(g["lines"]) + [[SY.reflect(np.asarray(q, float), pl) for q in ln] for ln in g["lines"]]
+            return g
+
+        def _ghost(self, O, D):
             mode = self.tool.mode
             if mode in ("tabs", "hinge"):
                 return self.tool.ghost                       # it does not follow the cursor
@@ -4048,6 +4106,9 @@ def make_panel(app):
             for i, pl in enumerate(plates, 1):
                 self._k_into(pl)
                 pl["k_mode"] = part.get("k_mode", pl.get("k_mode")); pl["k"] = part.get("k", pl.get("k"))
+                pl["of_group"] = getattr(g, "uid", None)          # follows the sheet's live symmetry
+                if part.get("mirror"):
+                    pl["mirror"] = copy.deepcopy(part["mirror"])
                 groups.append(new_group(pl, T("Gusset {n} of {name}", n=i, name=g.name or T("Sheet"))))
 
             def mutate(scene):

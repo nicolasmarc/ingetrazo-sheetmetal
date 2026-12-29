@@ -99,3 +99,101 @@ def shown(part):
     if part.get("kind") == "folded" and part.get("mirror"):
         return mirror_view(part)
     return part
+
+
+def feature_solids(part):
+    """The solids put on a folded sheet beside its surface (ribs, hinge knuckles,
+    louvres and embosses) — with a live plane: those of the kept half and their mirror
+    images. ``(V, F)``."""
+    from . import features as FT
+    from . import symmetry as SY
+    half = dict(part); pl = half.pop("mirror", None); half["flat"] = False
+    V, F = [], []
+    for RV, RF in (FT.rib_solids(half), FT.hinge_solids(half), FT.form_solids(half)):
+        RV = np.asarray(RV, float).reshape(-1, 3)
+        if not len(RV):
+            continue
+        if pl is not None and float(SY.signed(RV.mean(0), pl)) < 0:
+            continue                                          # beyond the plane: not shown
+        base = len(V); V += RV.tolist(); F += [[i + base for i in f] for f in RF]
+        if pl is not None:
+            R = SY.reflect(RV, pl)
+            base = len(V); V += R.tolist(); F += [[i + base for i in f[::-1]] for f in RF]
+    return np.asarray(V, float).reshape(-1, 3), F
+
+
+def flat_point(view, p3, res=None):
+    """Where a 3D point of a sheet from faces lies in its flat pattern (None: not on it)."""
+    full = MF.full(view)
+    P = np.asarray(full["points"], float)
+    if res is None:
+        _pts, _tris, res = MF.flat_mesh(full)
+    q = np.asarray(p3, float)
+    best = None
+    for ti, (a, b, c) in enumerate(full["tris"]):
+        A, B, C = P[a], P[b], P[c]
+        n = np.cross(B - A, C - A); ln = float(np.linalg.norm(n))
+        if ln < 1e-18:
+            continue
+        n /= ln
+        d = float((q - A) @ n)
+        if best is not None and abs(d) >= best[0]:
+            continue
+        x = q - d * n
+        v0, v1, v2 = B - A, C - A, x - A
+        d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+        d20, d21 = v2 @ v0, v2 @ v1
+        den = d00 * d11 - d01 * d01
+        if abs(den) < 1e-30:
+            continue
+        w1 = (d11 * d20 - d01 * d21) / den; w2 = (d00 * d21 - d01 * d20) / den; w0 = 1 - w1 - w2
+        if min(w0, w1, w2) < -1e-6:
+            continue
+        uv = res["uv"][ti]
+        best = (abs(d), w0 * np.asarray(uv[0]) + w1 * np.asarray(uv[1]) + w2 * np.asarray(uv[2]))
+    return None if best is None else best[1]
+
+
+def view_marks(part):
+    """The louvres, embosses and ribs of a folded sheet with a live plane, in its view's
+    flat pattern: ``(forms [(outline 2D, form)], ribs [(a, b)])``, mirror images included."""
+    from . import features as FT
+    from . import symmetry as SY
+    view = mirror_view(part)
+    full = MF.full(view)
+    _pts, _tris, res = MF.flat_mesh(full)
+    half = dict(part); pl = half.pop("mirror"); half["flat"] = False
+    pans, bends = M.panels(half)
+    forms, ribs = [], []
+
+    def both(pts3):
+        out = [pts3]
+        out.append([SY.reflect(np.asarray(q, float), pl) for q in pts3])
+        return out
+    for fm in half.get("forms", []):
+        pan = pans.get(int(fm["panel"]))
+        if pan is None:
+            continue
+        Q3 = [pan.world(q) for q in FT.form_outline(fm)]
+        if float(SY.signed(np.mean(Q3, axis=0), pl)) < 0:
+            continue
+        for Q in both(Q3):
+            Q2 = [flat_point(view, q, res) for q in Q]
+            if all(x is not None for x in Q2):
+                forms.append((Q2, fm))
+    for f in half.get("flanges", []):
+        if not f.get("ribs") or f["id"] not in bends:
+            continue
+        bd = bends[f["id"]]; par = pans[bd["parent"]]
+        A = par.world(bd["a1"]); B = par.world(bd["b1"])
+        off = bd["d3"] * bd["Rm"] * math.sin(bd["phi"]) + bd["s"] * bd["n3"] * bd["Rm"] * (1 - math.cos(bd["phi"]))
+        for rb in f["ribs"]:
+            c = A + (B - A) * float(rb["at"])
+            seg = [c, c + off]
+            if float(SY.signed(c, pl)) < 0:
+                continue
+            for s3 in both(seg):
+                a2, b2 = flat_point(view, s3[0], res), flat_point(view, s3[1], res)
+                if a2 is not None and b2 is not None:
+                    ribs.append((a2, b2))
+    return forms, ribs
