@@ -1,5 +1,4 @@
 # Entry for github.com/ingelibre/ingetrazo-extensions → extensions/sheetmetal.toml
-# NOT SUBMITTED: draft for when Nicolas says "publie". Rebuild the zip and copy its sha256.
 
 id = "sheetmetal"
 version = "0.3.27"
@@ -7,8 +6,8 @@ author = "Nicolas Marc"
 author_url = "https://github.com/nicolasmarc"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nicolasmarc/ingetrazo-sheetmetal"
-download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.27/sheetmetal-0.2.9.zip"
-sha256 = "TO_FILL"
+download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.27/sheetmetal-0.3.27.zip"
+sha256 = "1e59140cde4b1b4053a72a605998c4fb5f7c11ede2de1c36c6757ba8a4598a52"
 ingetrazo = "0.6.6"
 tags = ["fabrication", "drawing"]
 

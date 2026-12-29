@@ -40,7 +40,7 @@ Chaque geste est bridé par les règles de tôlerie (bord mini = 4 × épaisseur
 
 Unités : celles du document (mm, cm, m, in, ft). Langues : français, anglais, espagnol.
 
-Limites de la 0.3 : tenons seulement sur les arêtes de la tôle de base ; jonctions d'angle seulement entre deux bords à 90° pliés du même côté sur un angle droit ; collisions vérifiées entre panneaux, pas dans les plis ; la tôle s'exporte en STEP comme un maillage (faces exactes : prochaine étape, dans l'extension STEP).
+Limites de la 0.3 : tenons seulement sur les arêtes de la tôle de base ; jonctions d'angle seulement entre deux bords à 90° pliés du même côté sur un angle droit ; collisions vérifiées entre panneaux, pas dans les plis ; en STEP, avec l'extension STEP / IGES 0.6.3 ou plus, les plis sortent en vrais cylindres et les faces planes exactes (la conversion en tôle d'un logiciel de CAO a été vérifiée).
 
 Demande IngeTrazo 0.6.6 ou plus récent.
 
@@ -82,7 +82,7 @@ Every gesture is clamped to the sheet-metal rules (shortest flange 4 × thicknes
 
 Units: the document's (mm, cm, m, in, ft). Languages: English, French, Spanish.
 
-Limits of 0.3: tabs only on the base plate's edges; corner joints only between two 90° flanges folded the same way on a square corner; collisions checked between panels, not inside bends; the sheet exports to STEP as a mesh (exact faces: next step, in the STEP extension).
+Limits of 0.3: tabs only on the base plate's edges; corner joints only between two 90° flanges folded the same way on a square corner; collisions checked between panels, not inside bends; in STEP, with the STEP / IGES extension 0.6.3 or later, bends come out as true cylinders and flat faces exact (a CAD program's sheet-metal conversion was checked).
 
 Needs IngeTrazo 0.6.6 or newer.
 
