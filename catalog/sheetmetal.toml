@@ -10,6 +10,7 @@ download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/downloa
 sha256 = "1e59140cde4b1b4053a72a605998c4fb5f7c11ede2de1c36c6757ba8a4598a52"
 ingetrazo = "0.6.6"
 tags = ["fabrication", "drawing"]
+screenshot = "sheetmetal.png"
 
 [name]
 es = "Chapa (plegado y transiciones)"

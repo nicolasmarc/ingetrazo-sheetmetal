@@ -1,5 +1,7 @@
 # Tôlerie / Sheet Metal — extension IngeTrazo
 
+![Tôlerie / Sheet Metal](screenshots/sheetmetal.png)
+
 *Français ci-dessous — English further down.*
 
 ## Français
