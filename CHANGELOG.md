@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.28
+
+- FR : développé d'une tôle de faces où deux plis se rejoignent à un coin (trémie, caisson, rebords en onglet sans dégagement) : chaque face déplaçait son coin selon ses seuls plis, le coin se dédoublait, le développé se chevauchait et le contour du DXF sortait en morceaux, inutilisable en découpe. Le coin reste maintenant un seul point.
+- FR : une face percée de nombreux trous (triangles longs et fins) dérivait d'une fraction de micron au dépliage, assez pour relier ses trous entre eux dans le DXF. Les copies d'un même coin à moins d'un micron sont fusionnées.
+- EN: flat pattern of a sheet from faces where two bends meet at a corner (hopper, box, mitred flanges without relief): each face moved its corner by its own bends only, the corner split, the pattern overlapped itself and the DXF outline came out in pieces, useless for cutting. The corner now stays one point.
+- EN: a face with many holes (long thin triangles) drifted by a fraction of a micron when unfolded, enough to chain its holes together in the DXF. Copies of one corner less than a micron apart are merged.
+
 ## 0.3.27
 
 - FR : symétrie en un bouton. Tôle sélectionnée : « Symétrie » pose aussitôt le plan en son milieu (axe choisi, ou face / 3 points). Le même bouton devient « Terminer la symétrie » : les deux moitiés sont gardées, la tôle pliée reste modifiable avec ses poignées. Rien de sélectionné : on clique la tôle là où va le plan. Même logique pour « Couper par un plan ».

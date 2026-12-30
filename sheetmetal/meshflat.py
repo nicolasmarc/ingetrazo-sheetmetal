@@ -404,6 +404,26 @@ def unfold(P, tris, shifts=None, seams=None):
                 ta = [x for x in by[k2] if find(x) == A][0]
                 i0, i1 = list(tris[ta]).index(k2[0]), list(tris[ta]).index(k2[1])
                 lines[k2] = (uv[ta][i0] - dl * w / 2, uv[ta][i1] - dl * w / 2)
+        # a corner where two bend lines meet (a box corner without relief): each face
+        # around it moved by its own bends, so the corner point has split. Every face takes
+        # the corner of the face lying on the most of those bends (the one between them).
+        on_bends = {}
+        for key in shifts:
+            for v_ in key:
+                on_bends.setdefault(v_, set()).add(key)
+        for v_, ks in on_bends.items():
+            if len(ks) < 2:
+                continue
+            best = None
+            for tk in range(T):
+                if v_ in tris[tk]:
+                    reg = find(tk)
+                    n_ = sum(1 for k2 in ks if any(find(x) == reg for x in by.get(k2, [])))
+                    if best is None or n_ > best[0]:
+                        best = (n_, uv[tk][list(tris[tk]).index(v_)].copy())
+            for tk in range(T):
+                if v_ in tris[tk]:
+                    uv[tk][list(tris[tk]).index(v_)] = best[1]
     worst = 0.0
     for key, ts in by.items():
         if len(ts) != 2 or key in tree or key in seams:
@@ -421,16 +441,23 @@ def flat_mesh(part):
     part = full(part)
     P = middle_points(part); tris = [tuple(t) for t in part["tris"]]
     res = unfold(P, tris, bend_shifts(part), seam_keys(part))
-    pts = []; key = {}; out = []
+    pts = []; copies = {}; out = []
     scale = max(float(np.ptp(P, axis=0).max()), 1e-9)
+    # copies of one corner closer than this are one point: the unfolding of long thin
+    # triangles (a face with many holes) drifts by a fraction of a micron, while a cut
+    # seam opens by far more
+    tol = max(scale * 1e-6, 20 * float(res["mismatch"]), 1e-9)
     for ti in range(len(tris)):
         ids = []
         for k_ in range(3):
-            q = res["uv"][ti][k_]
-            kk = (tris[ti][k_], round(q[0] / (scale * 1e-7)), round(q[1] / (scale * 1e-7)))
-            if kk not in key:
-                key[kk] = len(pts); pts.append(q)
-            ids.append(key[kk])
+            q = res["uv"][ti][k_]; vi = tris[ti][k_]
+            hit = None
+            for pid in copies.get(vi, []):
+                if float(np.linalg.norm(pts[pid] - q)) <= tol:
+                    hit = pid; break
+            if hit is None:
+                hit = len(pts); pts.append(np.array(q, float)); copies.setdefault(vi, []).append(hit)
+            ids.append(hit)
         out.append(ids)
     pts = np.array(pts)
     # turn every triangle the same way (counter-clockwise)

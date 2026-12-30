@@ -192,3 +192,39 @@ def test_a_hopper_opens_along_a_seam():
     rq = MF.report(q)
     assert rq["mismatch"] < 1e-9 and rq["pieces"] == 1 and len(rq["bends"]) == 3
     assert "seams" not in SY.toggle_seam(q, P[j], P[i])        # clicked again: closed
+
+
+def _mitred_hopper(n_holes=7):
+    """Half an open hopper: three sloped walls and flat flanges round the top, mitred
+    to meet at the two corners without relief, the back flange drilled."""
+    import math as _m
+    z = 0.4
+    back = [(0.3, 0.15, 0), (0.6, 0.15, 0), (0.9, 0.35, z), (0.0, 0.35, z)]
+    right = [(0.6, 0.0, 0), (0.9, 0.0, z), (0.9, 0.35, z), (0.6, 0.15, 0)]
+    left = [(0.3, 0.15, 0), (0.0, 0.35, z), (0.0, 0.0, z), (0.3, 0.0, 0)]
+    fb = [(0.0, 0.35, z), (0.9, 0.35, z), (0.865, 0.385, z), (0.035, 0.385, z)]
+    holes = []
+    for k in range(n_holes):
+        cx = 0.09 + k * 0.12
+        holes.append([(cx + 0.006 * _m.cos(a), 0.37 + 0.006 * _m.sin(a), z)
+                      for a in [2 * _m.pi * j / 12 for j in range(12)]])
+    fr = [(0.9, 0.0, z), (0.935, 0.0, z), (0.935, 0.315, z), (0.9, 0.35, z)]
+    fl = [(0.0, 0.0, z), (0.0, 0.35, z), (-0.035, 0.315, z), (-0.035, 0.0, z)]
+    return [back, right, left, (fb, holes), fr, fl]
+
+
+def test_two_bends_at_a_corner_keep_one_corner_and_a_clean_outline():
+    """Where two bend lines meet (a hopper's top corner, flanges mitred without relief),
+    each face used to move its copy of the corner by its own bend only: the corner split,
+    the flat pattern overlapped itself and the DXF outline broke into pieces. And a face
+    with many holes (long thin triangles) drifted by a fraction of a micron, enough to
+    chain its holes together."""
+    from sheetmetal import dxf as DX
+    part = MF.new_surface(_mitred_hopper(), t=0.003, k=0.3)
+    part["r"] = 0.0032
+    for side in ("neg", "pos", "mid", "neutral"):
+        part["side"] = side
+        assert MF.report(part)["overlaps"] == 0, side
+        dr = DX.flat_drawing(part)
+        assert len(dr["outline"]) == 1 and len(dr["hole"]) == 7, (side, len(dr["outline"]), len(dr["hole"]))
+        assert len(dr["bend"]) == len(MF.bends(part))
