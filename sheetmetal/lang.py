@@ -465,6 +465,8 @@ FR = {
     'End: keep one half': 'Terminer : garder une moitié',
     'Sheet selected: the plane goes at once through its middle, across the chosen axis (or the picked face / 3 points); one half is kept, the other follows as its mirror image. Nothing selected: click the sheet where the plane goes. On a sheet already symmetric: ends the symmetry, both halves kept for good.': "Tôle sélectionnée : le plan se place aussitôt en son milieu, en travers de l'axe choisi (ou par la face / les 3 points choisis) ; une moitié est gardée, l'autre suit en miroir. Rien de sélectionné : cliquer la tôle là où va le plan. Sur une tôle déjà symétrique : termine la symétrie, les deux moitiés sont gardées pour de bon.",
     'Splits the sheet in two parts along the plane: through the middle of the selection at once, or where you click when nothing is selected.': "Coupe la tôle en deux pièces le long du plan : aussitôt au milieu de la sélection, ou là où l'on clique quand rien n'est sélectionné.",
+    'Holes as polylines': 'Trous en polylignes',
+    'Off: round holes are written as true circles (CIRCLE), which cutting programs follow best. On: every hole is a closed polyline, for the programs that ask for it.': 'Décoché : les trous ronds sont écrits en vrais cercles (CIRCLE), que les logiciels de découpe suivent le mieux. Coché : chaque trou est une polyligne fermée, pour les logiciels qui la demandent.',
 }
 
 ES = {
@@ -889,6 +891,8 @@ ES = {
     'End: keep one half': 'Terminar: conservar una mitad',
     'Sheet selected: the plane goes at once through its middle, across the chosen axis (or the picked face / 3 points); one half is kept, the other follows as its mirror image. Nothing selected: click the sheet where the plane goes. On a sheet already symmetric: ends the symmetry, both halves kept for good.': 'Chapa seleccionada: el plano se coloca enseguida en su centro, a través del eje elegido (o por la cara / los 3 puntos elegidos); se conserva una mitad, la otra la sigue en espejo. Nada seleccionado: pulsar la chapa donde va el plano. En una chapa ya simétrica: termina la simetría, las dos mitades se conservan definitivamente.',
     'Splits the sheet in two parts along the plane: through the middle of the selection at once, or where you click when nothing is selected.': 'Divide la chapa en dos piezas a lo largo del plano: enseguida en el centro de la selección, o donde se pulse cuando no hay nada seleccionado.',
+    'Holes as polylines': 'Agujeros como polilíneas',
+    'Off: round holes are written as true circles (CIRCLE), which cutting programs follow best. On: every hole is a closed polyline, for the programs that ask for it.': 'Desmarcado: los agujeros redondos se escriben como círculos reales (CIRCLE), que los programas de corte siguen mejor. Marcado: cada agujero es una polilínea cerrada, para los programas que la piden.',
 }
 
 TABLES = {"fr": FR, "es": ES}

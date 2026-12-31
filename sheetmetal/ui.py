@@ -1878,6 +1878,13 @@ def make_panel(app):
                 box.currentIndexChanged.connect(
                     lambda _i, b=box, k=k: _QS().setValue(k, b.currentData()))
             row.addWidget(self.bstyle); row.addWidget(self.bmeasure)
+            self.hole_poly = QCheckBox(T("Holes as polylines"))
+            self.hole_poly.setToolTip(T("Off: round holes are written as true circles (CIRCLE), "
+                                        "which cutting programs follow best. On: every hole is a "
+                                        "closed polyline, for the programs that ask for it."))
+            self.hole_poly.setChecked(str(_QS().value("sheetmetal/hole_polylines", "false")).lower() in ("true", "1"))
+            self.hole_poly.toggled.connect(lambda v: _QS().setValue("sheetmetal/hole_polylines", bool(v)))
+            gl.addWidget(self.hole_poly)
             self.handles_on = QCheckBox(T("Show the handles")); self.handles_on.setChecked(True)
             gl.addWidget(self.handles_on)
             self.handles_on.toggled.connect(self._toggle_handles)
@@ -2730,7 +2737,8 @@ def make_panel(app):
         def dxf_labels(self):
             return {"up": T("UP"), "down": T("DOWN"), "rib": T("RIB"),
                     "brake_step": float(self.brake.value()),
-                    "style": self.bstyle.currentData(), "measure": self.bmeasure.currentData()}
+                    "style": self.bstyle.currentData(), "measure": self.bmeasure.currentData(),
+                    "hole_polylines": bool(self.hole_poly.isChecked())}
 
         # ---- clicks on the part: holes, gussets, ribs
         def arm(self, mode):

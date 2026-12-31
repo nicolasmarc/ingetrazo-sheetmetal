@@ -321,16 +321,40 @@ def layout(parts, labels=None, per_metre=1000.0):
 def dxf_text(part, doc_unit="mm", labels=None) -> str:
     """The flat pattern of one part as DXF text."""
     unit = file_unit(doc_unit)
-    return _write(flat_drawing(part, labels, PER_METRE[unit]), unit)
+    return _write(flat_drawing(part, labels, PER_METRE[unit]), unit, _circles(labels))
 
 
 def dxf_text_many(parts, doc_unit="mm", labels=None) -> str:
     """Several parts' flat patterns in one DXF, side by side: ``parts`` = ``[(part, name)]``."""
     unit = file_unit(doc_unit)
-    return _write(layout(parts, labels, PER_METRE[unit]), unit)
+    return _write(layout(parts, labels, PER_METRE[unit]), unit, _circles(labels))
 
 
-def _write(dr, unit) -> str:
+def _circles(labels):
+    return not (labels or {}).get("hole_polylines", False)
+
+
+def as_circle(poly, rel=2e-3):
+    """``(centre, radius)`` when a closed polygon is a round hole drawn with straight
+    sides (at least 8 corners, all as far from the middle, evenly spread), else None.
+    A cutting program follows a true circle at an even speed and knows it for a hole."""
+    P = np.asarray(poly, float)
+    n = len(P)
+    if n < 8:
+        return None
+    c = P.mean(axis=0)
+    r = np.linalg.norm(P - c, axis=1)
+    R = float(r.mean())
+    if R <= 0 or float(np.abs(r - R).max()) > rel * R:
+        return None
+    a = np.sort(np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0]))
+    gaps = np.diff(np.concatenate([a, [a[0] + 2 * math.pi]]))
+    if float(gaps.max()) > 1.5 * 2 * math.pi / n:
+        return None
+    return c, R
+
+
+def _write(dr, unit, circles=True) -> str:
     k = PER_METRE[unit]
     L = []
 
@@ -358,6 +382,11 @@ def _write(dr, unit) -> str:
     w(0, "SECTION"); w(2, "ENTITIES")
     for layer, key in (("OUTLINE", "outline"), ("HOLE", "hole"), ("FORM", "form")):
         for poly in dr[key]:
+            ci = as_circle(poly) if circles and key == "hole" else None
+            if ci is not None:
+                (cx, cy), R = ci
+                w(0, "CIRCLE"); w(8, layer); w(10, num(cx)); w(20, num(cy)); w(30, "0.0"); w(40, num(R))
+                continue
             w(0, "POLYLINE"); w(8, layer); w(66, 1); w(70, 1)
             w(10, "0.0"); w(20, "0.0"); w(30, "0.0")
             for p in poly:

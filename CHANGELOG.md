@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.29
+
+- FR : DXF : les trous ronds sont écrits en vrais cercles (CIRCLE), même quand le modèle les dessine en polygones (au moins 8 côtés réguliers) : le logiciel de découpe les suit à vitesse régulière et les reconnaît comme perçages. Le fichier reste en R12. Option « Trous en polylignes » pour les logiciels qui demandent des polylignes ; les oblongs et autres formes restent en polylignes.
+- EN: DXF: round holes are written as true circles (CIRCLE), even when the model draws them as polygons (at least 8 even sides): the cutting program follows them at an even speed and knows them for holes. The file stays R12. A "Holes as polylines" option for programs that ask for polylines; slots and other shapes stay polylines.
+
 ## 0.3.28
 
 - FR : développé d'une tôle de faces où deux plis se rejoignent à un coin (trémie, caisson, rebords en onglet sans dégagement) : chaque face déplaçait son coin selon ses seuls plis, le coin se dédoublait, le développé se chevauchait et le contour du DXF sortait en morceaux, inutilisable en découpe. Le coin reste maintenant un seul point.

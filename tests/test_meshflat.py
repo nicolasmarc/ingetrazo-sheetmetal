@@ -228,3 +228,21 @@ def test_two_bends_at_a_corner_keep_one_corner_and_a_clean_outline():
         dr = DX.flat_drawing(part)
         assert len(dr["outline"]) == 1 and len(dr["hole"]) == 7, (side, len(dr["outline"]), len(dr["hole"]))
         assert len(dr["bend"]) == len(MF.bends(part))
+
+
+def test_round_holes_are_true_circles_in_the_dxf():
+    """Cutting programs follow a CIRCLE best; a hole drawn with straight sides (here 12)
+    is written as one, unless the user asks for polylines. Slots and squares stay."""
+    from sheetmetal import dxf as DX
+    part = MF.new_surface(_mitred_hopper(), t=0.003, k=0.3)
+    part["r"] = 0.0032; part["side"] = "neg"
+    txt = DX.dxf_text(part, "mm")
+    assert txt.count("\nCIRCLE\n") == 7
+    i = txt.index("\nCIRCLE\n")
+    r = float(txt[i:].split("\n40\n")[1].split("\n")[0])
+    assert abs(r - 6.0) < 1e-6
+    poly = DX.dxf_text(part, "mm", {"hole_polylines": True})
+    assert "\nCIRCLE\n" not in poly and poly.count("\nPOLYLINE\n") == 8
+    assert DX.as_circle([(0, 0), (1, 0), (1, 1), (0, 1)]) is None
+    slot = [(math.cos(a) * 2, math.sin(a)) for a in [2 * math.pi * j / 16 for j in range(16)]]
+    assert DX.as_circle(slot) is None

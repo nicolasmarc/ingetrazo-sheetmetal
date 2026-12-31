@@ -1,13 +1,13 @@
 # Entry for github.com/ingelibre/ingetrazo-extensions → extensions/sheetmetal.toml
 
 id = "sheetmetal"
-version = "0.3.28"
+version = "0.3.29"
 author = "Nicolas Marc"
 author_url = "https://github.com/nicolasmarc"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nicolasmarc/ingetrazo-sheetmetal"
-download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.28/sheetmetal-0.3.28.zip"
-sha256 = "ffa9c5250baf24076c25bfbde2358545b83e6ae1e0db8f49dab0927915b0b29e"
+download = "https://github.com/nicolasmarc/ingetrazo-sheetmetal/releases/download/v0.3.29/sheetmetal-0.3.29.zip"
+sha256 = "72eb233a07e7df20845c6588d1557f434e8bc691ecd781f7bf72165643865e83"
 ingetrazo = "0.6.6"
 tags = ["fabrication", "drawing"]
 screenshot = "sheetmetal.png"

@@ -165,6 +165,9 @@ def test_dxf_has_the_new_layers():
     ez = pytest.importorskip("ezdxf")
     import io
     doc = ez.read(io.StringIO(txt))
+    holes = doc.modelspace().query('CIRCLE[layer=="HOLE"]')        # a round hole: a true circle
+    assert len(holes) == 1 and abs(holes[0].dxf.radius - 5.0) < 1e-6
+    doc = ez.read(io.StringIO(dxf.dxf_text(FT.add_ribs(p, fid, 1), labels={"hole_polylines": True})))
     assert len(doc.modelspace().query('POLYLINE[layer=="HOLE"]')) == 1
 
 
